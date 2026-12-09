@@ -138,7 +138,10 @@ public static class Watcher
         }
     }
 
-    /// <summary>스토어 공개 날짜를 알 수 있으면 사용, 아니면 감지 시각</summary>
+    /// <summary>
+    /// 기본은 감지 시각. 공개 스토어의 업데이트 시각이 감지 시각과 N시간(기본 12) 이내로 차이 나면 그 시각을 사용.
+    /// (공개 정보가 아직 이전 버전을 가리키면 시각 차이가 커서 자연스럽게 걸러짐)
+    /// </summary>
     private static async Task FillDateAsync(AppConfig cfg, WatchTarget t, Account? account, string? track, Snapshot cur, StoreEvent e, CancellationToken ct)
     {
         e.Date = e.DetectedAt;
@@ -151,20 +154,28 @@ public static class Watcher
         }
         else if (track is null or "production")
         {
-            // 계정 API엔 공개 날짜가 없어서 공개 스토어 정보로 보완 (같은 버전일 때만)
+            // 계정 API엔 공개 시각이 없어서 공개 스토어 정보로 보완 (테스트 트랙은 공개 정보 없음)
             try
             {
                 var pub = await PublicStores.FetchAsync(t.Platform, t.AppKey, cfg.Lang, cfg.Country, ct);
-                if (pub.Found && pub.Live?.Version == e.Version) storeDate = pub.StoreDate;
+                if (pub.Found) storeDate = pub.StoreDate;
             }
             catch { /* 비공개 앱 등은 무시 */ }
         }
 
-        if (storeDate is { } sd)
+        if (ChooseStoreDate(e.DetectedAt, storeDate, cfg.StoreDateToleranceHours) is { } d)
         {
-            e.Date = DateTimeOffset.FromUnixTimeSeconds(sd).LocalDateTime;
+            e.Date = d;
             e.DateFromStore = true;
         }
+    }
+
+    /// <summary>스토어 시각이 감지 시각과 toleranceHours 이내면 스토어 시각(로컬), 아니면 null</summary>
+    public static DateTime? ChooseStoreDate(DateTime detectedLocal, long? storeUnix, double toleranceHours)
+    {
+        if (storeUnix is not { } sd) return null;
+        var store = DateTimeOffset.FromUnixTimeSeconds(sd).LocalDateTime;
+        return Math.Abs((detectedLocal - store).TotalHours) <= toleranceHours ? store : null;
     }
 
     // ───────────── 메시지 예약 ─────────────

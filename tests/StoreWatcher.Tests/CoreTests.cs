@@ -113,6 +113,35 @@ public class ChangeDetectorTests
     }
 }
 
+public class DateRuleTests
+{
+    private static readonly DateTime Detected = new(2026, 12, 9, 12, 0, 0, DateTimeKind.Local);
+    private static long Unix(DateTime local) => new DateTimeOffset(local).ToUnixTimeSeconds();
+
+    [Fact]
+    public void 공개시각이_열두시간_이내면_공개시각()
+    {
+        var store = Detected.AddHours(-11.5);
+        Assert.Equal(store, Watcher.ChooseStoreDate(Detected, Unix(store), 12));
+    }
+
+    [Fact]
+    public void 정확히_열두시간이면_공개시각() =>
+        Assert.NotNull(Watcher.ChooseStoreDate(Detected, Unix(Detected.AddHours(-12)), 12));
+
+    [Fact]
+    public void 열두시간보다_차이나면_감지시각()
+    {
+        // 공개 정보가 아직 이전 버전(며칠 전)을 가리키는 경우
+        Assert.Null(Watcher.ChooseStoreDate(Detected, Unix(Detected.AddDays(-3)), 12));
+        Assert.Null(Watcher.ChooseStoreDate(Detected, Unix(Detected.AddHours(-12.1)), 12));
+    }
+
+    [Fact]
+    public void 공개시각이_없으면_감지시각() =>
+        Assert.Null(Watcher.ChooseStoreDate(Detected, null, 12));
+}
+
 public class ReservationTests
 {
     private static StoreEvent Ev(EventKind kind, string version, Platform p = Platform.GooglePlay, string app = "com.test.game", string name = "테스트게임") => new()

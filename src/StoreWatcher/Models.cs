@@ -96,6 +96,8 @@ public sealed class AppConfig
     public int IntervalHours { get; set; } = 0;
     public bool AlwaysOnTop { get; set; }
     public bool NotifyReviewChanges { get; set; } = true;
+    /// <summary>공개 스토어 업데이트 시각이 감지 시각과 이 시간 이내로 차이 나면 공개 시각을 날짜로 사용</summary>
+    public double StoreDateToleranceHours { get; set; } = 12;
     public string? SlackWebhookUrl { get; set; }
 
     public List<Account> Accounts { get; set; } = new();

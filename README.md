@@ -110,7 +110,7 @@ iOS : 3.0.1 (32) / 2026-12-09
 `config.json`(계정·앱·예약·양식), `state.json`(마지막 상태·알림 기록)
 
 ## 한계
-- **날짜**: 스토어 API가 공개 시각을 주지 않아, 공개 스토어 정보로 확인되면 그 날짜를, 아니면 *감지 시각*을 표시합니다.
+- **날짜**: 기본은 *감지 시각*입니다. 공개 스토어의 업데이트 시각(Google Play 페이지 / App Store `currentVersionReleaseDate`)이 감지 시각과 **12시간 이내**로 차이 나면 그 공개 시각을 씁니다. (`config.json`의 `StoreDateToleranceHours`로 조정)
 - **공개 스토어 모드**: Google Play는 공개 웹페이지를 해석하므로 페이지 구조가 바뀌면 `Services/PublicStores.cs` 수정이 필요할 수 있습니다. App Store 공개 정보는 몇 시간 늦게 반영될 수 있습니다.
 - 앱이 켜져 있어야 확인합니다 (서버 없음).
 

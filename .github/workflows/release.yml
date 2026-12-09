@@ -1,17 +1,75 @@
 name: Release
 
-# v1.0.0 같은 태그를 푸시하면 Windows/macOS 빌드를 GitHub Releases에 올림
-#   git tag v1.0.0 && git push origin v1.0.0
+# 자동 릴리스
+#   1) src/StoreWatcher/StoreWatcher.csproj 의 <Version> 을 올리고
+#   2) CHANGELOG.md 에 "## v버전" 항목을 쓰고
+#   3) main 에 푸시하면
+#   → 태그 v버전 생성 + Windows/macOS 빌드 + GitHub Release (설명은 CHANGELOG 내용)
+# 이미 있는 버전이면 아무것도 하지 않음.
+# GitHub 웹에서 릴리스를 직접 만들거나 태그를 푸시해도 빌드 파일이 붙음.
 on:
   push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "CHANGELOG.md"
+      - "scripts/**"
+      - ".github/workflows/release.yml"
     tags: ["v*"]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+      manual: ${{ steps.v.outputs.manual }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            # 태그/웹에서 직접 만든 릴리스: 파일만 붙임
+            V="${GITHUB_REF_NAME#v}"
+            echo "version=$V" >> "$GITHUB_OUTPUT"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "manual=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          V=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/StoreWatcher/StoreWatcher.csproj | head -1)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "manual=false" >> "$GITHUB_OUTPUT"
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v$V" >/dev/null 2>&1; then
+            echo "v$V 이미 있음 → 릴리스 생략"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "새 버전 v$V → 릴리스 진행"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - run: dotnet test -c Release
+
   windows:
+    needs: [prepare, test]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,11 +79,9 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          $v = "${{ github.ref_name }}".TrimStart("v")
-          if ($v -notmatch '^\d+\.\d+\.\d+') { $v = "0.0.0" }
           dotnet publish src\StoreWatcher\StoreWatcher.csproj -c Release -r win-x64 --self-contained true `
             -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
-            -p:Version=$v -o dist\win-x64
+            -p:Version=${{ needs.prepare.outputs.version }} -o dist\win-x64
           Compress-Archive -Path dist\win-x64\StoreWatcher.exe -DestinationPath StoreWatcher-windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
@@ -33,6 +89,7 @@ jobs:
           path: StoreWatcher-windows-x64.zip
 
   macos:
+    needs: [prepare, test]
     runs-on: macos-latest
     strategy:
       matrix:
@@ -44,10 +101,8 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Build .app
         run: |
-          V="${GITHUB_REF_NAME#v}"
-          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || V="0.0.0"
           chmod +x scripts/build_mac_app.sh
-          RID=${{ matrix.rid }} VERSION=$V ./scripts/build_mac_app.sh
+          RID=${{ matrix.rid }} VERSION=${{ needs.prepare.outputs.version }} ./scripts/build_mac_app.sh
           cd dist && ditto -c -k --keepParent StoreWatcher.app ../StoreWatcher-macos-${{ matrix.rid == 'osx-arm64' && 'apple-silicon' || 'intel' }}.zip
       - uses: actions/upload-artifact@v4
         with:
@@ -55,16 +110,50 @@ jobs:
           path: StoreWatcher-macos-*.zip
 
   release:
-    needs: [windows, macos]
+    needs: [prepare, windows, macos]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: out
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+
+      - name: 릴리스 설명 (CHANGELOG.md 에서 추출)
+        run: |
+          V="${{ needs.prepare.outputs.version }}"
+          awk -v h="## v$V" 'index($0, h) == 1 {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md || true
+          if [ ! -s notes.md ]; then
+            echo "StoreWatcher v$V" > notes.md
+          fi
+          cat >> notes.md <<'EOF'
+
+          ---
+          ### 📥 설치
+          | OS | 파일 |
+          |---|---|
+          | Windows | `StoreWatcher-windows-x64.zip` → 압축 풀고 `StoreWatcher.exe` 실행 |
+          | Mac (M1 이상) | `StoreWatcher-macos-apple-silicon.zip` |
+          | Mac (Intel) | `StoreWatcher-macos-intel.zip` |
+
+          > 코드 서명이 없어 처음 실행 시 경고가 떠요. Windows: **추가 정보 → 실행** / Mac: **우클릭 → 열기**
+          EOF
+          sed -i 's/^          //' notes.md
+          cat notes.md
+
+      # 자동 릴리스: 태그 생성 + 설명 작성
+      - if: needs.prepare.outputs.manual != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.prepare.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: v${{ needs.prepare.outputs.version }}
+          body_path: notes.md
+          files: out/*.zip
+
+      # 직접 만든 릴리스: 작성한 설명은 그대로 두고 파일만 붙임
+      - if: needs.prepare.outputs.manual == 'true'
+        uses: softprops/action-gh-release@v2
         with:
           files: out/*.zip
-          # 릴리스 설명은 직접 작성한 내용을 유지 (덮어쓰지 않음)
           append_body: false

@@ -129,4 +129,4 @@ src/StoreWatcher/
 tests/StoreWatcher.Tests/          단위 테스트 (dotnet test)
 ```
 
-릴리스: `git tag v1.0.0 && git push origin v1.0.0` → GitHub Actions가 Windows/macOS 빌드를 Releases에 올립니다.
+릴리스 (자동): `StoreWatcher.csproj`의 `<Version>`을 올리고 [CHANGELOG.md](CHANGELOG.md)에 `## v버전` 항목을 쓴 뒤 `main`에 푸시하면, GitHub Actions가 태그·Windows/macOS 빌드·Release를 만듭니다. 이미 있는 버전이면 건너뜁니다.

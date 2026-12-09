@@ -66,4 +66,5 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: out/*.zip
-          generate_release_notes: true
+          # 릴리스 설명은 직접 작성한 내용을 유지 (덮어쓰지 않음)
+          append_body: false

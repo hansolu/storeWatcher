@@ -18,6 +18,9 @@ public sealed class Account
 
     /// <summary>Google Play 감시 트랙 (production, beta, alpha, internal …)</summary>
     public List<string> Tracks { get; set; } = new() { "production" };
+
+    /// <summary>App Store Connect: TestFlight 빌드(업로드·베타 심사)도 확인</summary>
+    public bool WatchTestFlight { get; set; }
 }
 
 /// <summary>감시 대상 앱 (플랫폼별 1개)</summary>
@@ -217,6 +220,7 @@ public enum EventKind
     Approved,     // 승인 (출시 대기)
     Rejected,     // 거절
     Removed,      // 스토어에서 내려감
+    TestBuild,    // 새 테스트 빌드 (TestFlight 업로드 등, 스토어 공개 아님)
 }
 
 /// <summary>감지된 변경 1건 = 알림 1건</summary>

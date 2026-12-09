@@ -47,6 +47,44 @@ public class ParserTests
         Assert.Equal("51", s.Pending.Build);
         Assert.Equal(ReleaseState.InReview, s.Pending.State);
     }
+
+    [Fact]
+    public void TestFlight_처리완료된_최신빌드와_베타심사상태를_읽는다()
+    {
+        var json = """
+        {"data":[
+          {"type":"builds","id":"b3","attributes":{"version":"53","uploadedDate":"2026-12-09T02:00:00Z","processingState":"PROCESSING","expired":false},
+           "relationships":{"preReleaseVersion":{"data":{"type":"preReleaseVersions","id":"p2"}},"buildBetaDetail":{"data":{"type":"buildBetaDetails","id":"d3"}}}},
+          {"type":"builds","id":"b2","attributes":{"version":"52","uploadedDate":"2026-12-08T09:00:00Z","processingState":"VALID","expired":false},
+           "relationships":{"preReleaseVersion":{"data":{"type":"preReleaseVersions","id":"p2"}},"buildBetaDetail":{"data":{"type":"buildBetaDetails","id":"d2"}}}},
+          {"type":"builds","id":"b1","attributes":{"version":"51","uploadedDate":"2026-12-01T09:00:00Z","processingState":"VALID","expired":false},
+           "relationships":{"preReleaseVersion":{"data":{"type":"preReleaseVersions","id":"p1"}},"buildBetaDetail":{"data":{"type":"buildBetaDetails","id":"d1"}}}}
+        ],
+        "included":[
+          {"type":"preReleaseVersions","id":"p1","attributes":{"version":"2.0.0"}},
+          {"type":"preReleaseVersions","id":"p2","attributes":{"version":"2.1.0"}},
+          {"type":"buildBetaDetails","id":"d2","attributes":{"internalBuildState":"IN_BETA_TESTING","externalBuildState":"IN_BETA_REVIEW"}},
+          {"type":"buildBetaDetails","id":"d1","attributes":{"internalBuildState":"IN_BETA_TESTING","externalBuildState":"BETA_APPROVED"}},
+          {"type":"buildBetaDetails","id":"d3","attributes":{"internalBuildState":"PROCESSING","externalBuildState":"PROCESSING"}}
+        ]}
+        """;
+        var s = AppStoreConnectApi.ParseTestFlight(JsonDocument.Parse(json).RootElement);
+
+        // 처리 중인 53 은 건너뛰고 52 가 최신
+        Assert.Equal("2.1.0", s.Live!.Version);
+        Assert.Equal("52", s.Live.Build);
+        Assert.Equal("테스트 중", s.Live.Detail);
+        Assert.Equal(ReleaseState.InReview, s.Pending!.State);
+        Assert.Equal("52", s.Pending.Build);
+    }
+
+    [Fact]
+    public void TestFlight_빌드가_없으면_Live_없음()
+    {
+        var s = AppStoreConnectApi.ParseTestFlight(JsonDocument.Parse("""{"data":[]}""").RootElement);
+        Assert.True(s.Found);
+        Assert.Null(s.Live);
+    }
 }
 
 public class ChangeDetectorTests
@@ -103,6 +141,35 @@ public class ChangeDetectorTests
         var prev = Snap("Varies", null); prev.StoreDate = 100;
         var cur = Snap("Varies", null); cur.StoreDate = 200;
         Assert.Equal(EventKind.Updated, Assert.Single(ChangeDetector.Compare(T, prev, cur, null, true)).Kind);
+    }
+
+    [Fact]
+    public void TestFlight_새빌드는_테스트빌드_이벤트()
+    {
+        var e = Assert.Single(ChangeDetector.Compare(T, Snap("2.1.0", "51"), Snap("2.1.0", "52"), Watcher.TestFlightTrack, true));
+        Assert.Equal(EventKind.TestBuild, e.Kind);
+        Assert.False(e.IsPublished);
+        Assert.Equal("52", e.Build);
+        Assert.Equal("[새 테스트 빌드] 테스트게임 · App Store TestFlight", Messages.Title(e));
+    }
+
+    [Fact]
+    public void TestFlight_베타심사는_베타로_표시()
+    {
+        var e = Assert.Single(ChangeDetector.Compare(T, Snap("2.1.0", "52"), Snap("2.1.0", "52", ReleaseState.Approved, "2.1.0", "52"), Watcher.TestFlightTrack, true));
+        Assert.Equal(EventKind.Approved, e.Kind);
+        Assert.Equal("베타 심사 승인", Messages.KindName(e));
+    }
+
+    [Fact]
+    public void TestFlight는_App_Store_계정에서_켰을때만_확인()
+    {
+        var t = new WatchTarget { Platform = Platform.AppStore, AppKey = "com.test.game", AppleAppId = "123" };
+        var a = new Account { Platform = Platform.AppStore };
+        Assert.Equal(new string?[] { null }, Watcher.TracksFor(t, a));
+        a.WatchTestFlight = true;
+        Assert.Equal(new string?[] { null, Watcher.TestFlightTrack }, Watcher.TracksFor(t, a));
+        Assert.Equal(new string?[] { null }, Watcher.TracksFor(t, null)); // 공개 스토어 모드
     }
 
     [Fact]
@@ -197,6 +264,16 @@ public class ReservationTests
         var e = Ev(EventKind.InReview, "1.2.0");
         Watcher.ApplyReservations(cfg, new() { e });
         Assert.Null(e.Memo);
+    }
+
+    [Fact]
+    public void 공개시_예약은_TestFlight_빌드에_발동안함()
+    {
+        var cfg = Cfg(ReservationTrigger.Published);
+        var e = Ev(EventKind.TestBuild, "1.2.0", Platform.AppStore);
+        Watcher.ApplyReservations(cfg, new() { e });
+        Assert.Null(e.Memo);
+        Assert.Empty(cfg.Reservations[0].FiredKeys);
     }
 
     [Fact]

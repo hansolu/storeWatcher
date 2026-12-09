@@ -104,8 +104,7 @@ public partial class MainWindow : Window
             foreach (var t in group.OrderBy(t => t.Platform))
             {
                 var account = t.AccountId == null ? null : Cfg.Accounts.FirstOrDefault(a => a.Id == t.AccountId);
-                var tracks = account?.Platform == Platform.GooglePlay ? account.Tracks.DefaultIfEmpty("production").ToList() : new List<string> { null! };
-                foreach (var track in tracks) body.Children.Add(StatusRow(t, track));
+                foreach (var track in Watcher.TracksFor(t, account)) body.Children.Add(StatusRow(t, track));
             }
             StatusList.Children.Add(Card(body));
         }
@@ -118,7 +117,8 @@ public partial class MainWindow : Window
         var result = A.LastReport?.Results.FirstOrDefault(r => r.SnapshotKey == key);
 
         var row = new WrapPanel { Orientation = Orientation.Horizontal };
-        var label = Messages.PlatformName(t.Platform) + (track != null && track != "production" ? $"/{track}" : "");
+        var label = track == Watcher.TestFlightTrack ? "TestFlight"
+            : Messages.PlatformName(t.Platform) + (track != null && track != "production" ? $"/{track}" : "");
         row.Children.Add(new TextBlock { Text = label, Width = 110, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
 
         void Add(Control c) { c.Margin = new(0, 0, 8, 0); row.Children.Add(c); }
@@ -131,15 +131,17 @@ public partial class MainWindow : Window
             Add(Text("스토어에 없음 (미출시)", color: Brushes.Gray));
         else
         {
+            var tf = track == Watcher.TestFlightTrack;
             if (snap.Live != null)
             {
                 var date = snap.StoreDate is { } d ? " · " + DateTimeOffset.FromUnixTimeSeconds(d).ToLocalTime().ToString("yyyy-MM-dd") : "";
-                Add(Text($"공개 {Rel(snap.Live)}{date}", color: Brushes.SeaGreen));
+                var detail = tf && snap.Live.Detail != null ? $" · {snap.Live.Detail}" : "";
+                Add(Text($"{(tf ? "최신 빌드" : "공개")} {Rel(snap.Live)}{detail}{date}", color: Brushes.SeaGreen));
             }
-            else Add(Text("공개된 버전 없음", color: Brushes.Gray));
+            else Add(Text(tf ? "사용할 수 있는 빌드 없음" : "공개된 버전 없음", color: Brushes.Gray));
 
             if (snap.Pending != null)
-                Add(Text($"진행 {Messages.StateName(snap.Pending.State)} {Rel(snap.Pending)}",
+                Add(Text($"{(tf ? "베타 " : "진행 ")}{Messages.StateName(snap.Pending.State)} {Rel(snap.Pending)}",
                     color: snap.Pending.State == ReleaseState.Rejected ? Brushes.OrangeRed : Brushes.DodgerBlue));
         }
 
@@ -165,7 +167,7 @@ public partial class MainWindow : Window
         {
             var body = new StackPanel { Spacing = 3 };
             var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            head.Children.Add(Badge(Messages.KindName(e.Kind), e.Kind switch
+            head.Children.Add(Badge(Messages.KindName(e), e.Kind switch
             {
                 EventKind.Registered or EventKind.Updated => Brushes.SeaGreen,
                 EventKind.Rejected or EventKind.Removed => Brushes.OrangeRed,
@@ -352,7 +354,7 @@ public partial class MainWindow : Window
             var count = Cfg.Targets.Count(t => t.AccountId == a.Id);
             var info = a.Platform == Platform.GooglePlay
                 ? $"Google Play · {a.ServiceAccountEmail} · 트랙: {string.Join(",", a.Tracks)}"
-                : $"App Store Connect · Key {a.KeyId}";
+                : $"App Store Connect · Key {a.KeyId}" + (a.WatchTestFlight ? " · TestFlight 포함" : "");
 
             var row = new Grid { ColumnDefinitions = new("*,Auto") };
             var left = new StackPanel();
@@ -361,6 +363,18 @@ public partial class MainWindow : Window
             row.Children.Add(left);
 
             var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            if (a.Platform == Platform.AppStore)
+            {
+                var tf = new CheckBox { Content = "TestFlight", IsChecked = a.WatchTestFlight, FontSize = 12 };
+                ToolTip.SetTip(tf, "TestFlight 새 빌드 업로드와 베타 심사 상태도 알려줘요");
+                tf.IsCheckedChanged += (_, _) =>
+                {
+                    a.WatchTestFlight = tf.IsChecked == true;
+                    A.SaveConfig();
+                    if (a.WatchTestFlight) _ = A.CheckNowAsync(); // 기준값 저장
+                };
+                right.Children.Add(tf);
+            }
             right.Children.Add(SmallButton("앱 다시 불러오기", () => _ = SyncAccountAsync(a)));
             right.Children.Add(SmallButton("삭제", () =>
             {
@@ -477,6 +491,7 @@ public partial class MainWindow : Window
                 DisplayName = string.IsNullOrWhiteSpace(AName.Text) ? $"App Store ({AKeyId.Text.Trim()})" : AName.Text.Trim(),
                 IssuerId = AIssuer.Text.Trim(),
                 KeyId = AKeyId.Text.Trim(),
+                WatchTestFlight = ATestFlight.IsChecked == true,
             };
             await AddAccountAsync(account, _appleKeyP8);
             _appleKeyP8 = null;

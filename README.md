@@ -68,7 +68,7 @@ STOREWATCHER_DIR=/tmp/sw-test dotnet run --project src/StoreWatcher -- --cat-dem
 | 스토어 | 필요한 것 | 알 수 있는 것 |
 |---|---|---|
 | Google Play | 서비스 계정 JSON 키 | 트랙별 공개/심사 중/승인/거절, 버전명, versionCode |
-| App Store | App Store Connect API 키 (Issuer ID, Key ID, .p8) | 버전, 빌드 번호, 심사 상태 |
+| App Store | App Store Connect API 키 (Issuer ID, Key ID, .p8) | 버전, 빌드 번호, 심사 상태, (선택) TestFlight 새 빌드·베타 심사 |
 
 키는 PC 밖으로 나가지 않습니다. macOS는 **키체인**, Windows는 **DPAPI**(현재 사용자 계정 암호화)로 저장돼요.
 

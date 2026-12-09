@@ -15,8 +15,23 @@ public static class Watcher
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static readonly ConcurrentDictionary<string, object> Clients = new();
 
+    public const string TestFlightTrack = "testflight";
+
     public static string SnapshotKey(WatchTarget t, string? track) =>
         track == null ? t.Key : $"{t.Key}#{track}";
+
+    /// <summary>
+    /// 대상별로 확인할 트랙. null = 기본(App Store 스토어 버전 / 공개 스토어).
+    /// Google Play 계정은 설정한 트랙들, App Store 계정은 기본 + (켜져 있으면) TestFlight.
+    /// </summary>
+    public static List<string?> TracksFor(WatchTarget t, Account? account)
+    {
+        if (account?.Platform == Platform.GooglePlay)
+            return account.Tracks.DefaultIfEmpty("production").Select(x => (string?)x).ToList();
+        if (account?.Platform == Platform.AppStore && account.WatchTestFlight && t.AppleAppId != null)
+            return new() { null, TestFlightTrack };
+        return new() { null };
+    }
 
     // ───────────── 계정 ─────────────
 
@@ -70,11 +85,8 @@ public static class Watcher
             foreach (var t in cfg.Targets.Where(t => t.Enabled))
             {
                 var account = t.AccountId == null ? null : cfg.Accounts.FirstOrDefault(a => a.Id == t.AccountId);
-                if (account?.Platform == Platform.GooglePlay)
-                    foreach (var track in account.Tracks.DefaultIfEmpty("production"))
-                        jobs.Add(CheckOneAsync(cfg, state, t, account, track, ct));
-                else
-                    jobs.Add(CheckOneAsync(cfg, state, t, account, null, ct));
+                foreach (var track in TracksFor(t, account))
+                    jobs.Add(CheckOneAsync(cfg, state, t, account, track, ct));
             }
 
             var done = await Task.WhenAll(jobs);
@@ -116,6 +128,11 @@ public static class Watcher
                 cur = await GoogleClient(account).GetTrackAsync(t.AppKey, track!, ct);
                 cur.Url = $"https://play.google.com/store/apps/details?id={t.AppKey}";
             }
+            else if (account?.Platform == Platform.AppStore && t.AppleAppId != null && track == TestFlightTrack)
+            {
+                cur = await AppleClient(account).GetTestFlightAsync(t.AppleAppId, ct: ct);
+                cur.Url = $"https://appstoreconnect.apple.com/apps/{t.AppleAppId}/testflight";
+            }
             else if (account?.Platform == Platform.AppStore && t.AppleAppId != null)
             {
                 cur = await AppleClient(account).GetVersionsAsync(t.AppleAppId, ct: ct);
@@ -145,6 +162,16 @@ public static class Watcher
     private static async Task FillDateAsync(AppConfig cfg, WatchTarget t, Account? account, string? track, Snapshot cur, StoreEvent e, CancellationToken ct)
     {
         e.Date = e.DetectedAt;
+        if (e.Kind == EventKind.TestBuild)
+        {
+            // TestFlight 는 빌드 업로드 시각을 날짜로 (감지 시각과 가까울 때)
+            if (ChooseStoreDate(e.DetectedAt, cur.StoreDate, cfg.StoreDateToleranceHours) is { } up)
+            {
+                e.Date = up;
+                e.DateFromStore = true;
+            }
+            return;
+        }
         if (!e.IsPublished) return;
 
         long? storeDate = null;
@@ -198,7 +225,7 @@ public static class Watcher
                 e.Memo = string.IsNullOrEmpty(e.Memo) ? memo : $"{e.Memo}\n{memo}";
 
                 r.FiredAt = DateTime.Now;
-                r.FiredLog.Add($"{DateTime.Now:MM/dd HH:mm} {e.AppName} {Messages.OsName(e.Platform)} {Messages.KindName(e.Kind)} {e.Version}" +
+                r.FiredLog.Add($"{DateTime.Now:MM/dd HH:mm} {e.AppName} {Messages.OsName(e.Platform)}{Messages.TrackSuffix(e.Track)} {Messages.KindName(e)} {e.Version}" +
                                (e.Build != null ? $" ({e.Build})" : ""));
 
                 // '모든 변경' 예약은 심사 단계마다 메모만 붙이고, 공개됐을 때 결과 기록

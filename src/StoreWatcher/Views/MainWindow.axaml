@@ -113,6 +113,8 @@
                                     <Button Content=".p8 키 파일 선택" Click="OnPickAppleKeyClick" />
                                     <TextBlock x:Name="AKeyPath" VerticalAlignment="Center" Classes="hint" />
                                 </StackPanel>
+                                <CheckBox x:Name="ATestFlight" IsChecked="True"
+                                          Content="TestFlight 빌드도 확인 (새 빌드 업로드, 외부 테스트 베타 심사)" />
                                 <TextBlock Classes="hint"
                                            Text="App Store Connect → 사용자 및 액세스 → 통합 → App Store Connect API 에서 키를 만들 수 있어요 (역할: 개발자 이상)." />
                                 <Button Content="연결 확인 후 추가" Classes="accent" HorizontalAlignment="Right" Click="OnAddAppleClick" />

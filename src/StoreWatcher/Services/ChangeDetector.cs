@@ -31,7 +31,9 @@ public static class ChangeDetector
         // 공개 릴리스 변경 → 등록/업데이트
         if (cur.Live != null && LiveChanged(prev, cur))
         {
-            var e = Make(prev.Live == null || !prev.Found ? EventKind.Registered : EventKind.Updated, cur.Live);
+            var kind = IsTestTrack(track) ? EventKind.TestBuild
+                : prev.Live == null || !prev.Found ? EventKind.Registered : EventKind.Updated;
+            var e = Make(kind, cur.Live);
             e.PreviousVersion = prev.Live?.Version;
             events.Add(e);
         }
@@ -51,6 +53,9 @@ public static class ChangeDetector
 
         return events;
     }
+
+    /// <summary>스토어 공개가 아니라 테스터용 빌드인 트랙 (지금은 TestFlight)</summary>
+    public static bool IsTestTrack(string? track) => track == Watcher.TestFlightTrack;
 
     private static bool LiveChanged(Snapshot prev, Snapshot cur)
     {

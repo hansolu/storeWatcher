@@ -221,8 +221,8 @@ public partial class CatWindow : Window
             Line($"새 소식이 {news.Count}개 있어요!", bold: true, size: 14);
             foreach (var e in news.Take(4))
             {
-                Line($"{e.AppName} · {Messages.OsName(e.Platform)}", bold: true, top: 4);
-                var kind = Messages.KindName(e.Kind);
+                Line($"{e.AppName} · {Messages.OsName(e.Platform)}{Messages.TrackSuffix(e.Track)}", bold: true, top: 4);
+                var kind = Messages.KindName(e);
                 var ver = e.Kind == EventKind.Updated && !string.IsNullOrEmpty(e.PreviousVersion) && e.PreviousVersion != e.Version
                     ? $"{e.PreviousVersion} → {e.Version}"
                     : e.Version;

@@ -155,7 +155,7 @@ public partial class App : Application
                 foreach (var e in report.Events) OsIntegration.Notify(Messages.Title(e), Messages.Body(e));
             else if (report.Events.Count > 3)
                 OsIntegration.Notify($"스토어 변경 {report.Events.Count}건",
-                    string.Join("\n", report.Events.Select(e => $"{e.AppName} {Messages.PlatformName(e.Platform)} {Messages.KindName(e.Kind)} {e.Version}")));
+                    string.Join("\n", report.Events.Select(e => $"{e.AppName} {Messages.PlatformName(e.Platform)}{Messages.TrackSuffix(e.Track)} {Messages.KindName(e)} {e.Version}")));
 
             if (!string.IsNullOrWhiteSpace(Config.SlackWebhookUrl))
                 foreach (var e in report.Events)

@@ -9,6 +9,7 @@ namespace StoreWatcher.Services;
 /// App Store Connect API (API 키: Issuer ID + Key ID + .p8 개인키, ES256 JWT).
 /// - 앱 목록: /v1/apps
 /// - 버전 상태: /v1/apps/{id}/appStoreVersions (+ build 포함 → 빌드 번호)
+/// - TestFlight: /v1/builds?filter[app]={id} (+ preReleaseVersion, buildBetaDetail)
 /// </summary>
 public sealed class AppStoreConnectApi
 {
@@ -134,6 +135,98 @@ public sealed class AppStoreConnectApi
 
         return new Snapshot { Found = true, Live = live.Info, Pending = pending.Info };
     }
+
+    /// <summary>
+    /// TestFlight 빌드. Live = 처리 완료된 최신 빌드(테스터가 받을 수 있는 빌드),
+    /// Pending = 그 빌드의 외부 테스트 베타 심사 상태 (심사 중·승인·거절일 때만).
+    /// </summary>
+    public async Task<Snapshot> GetTestFlightAsync(string appId, string platform = "IOS", CancellationToken ct = default)
+    {
+        var q = $"/v1/builds?filter[app]={appId}&filter[preReleaseVersion.platform]={platform}&sort=-uploadedDate&limit=10" +
+                "&include=preReleaseVersion,buildBetaDetail" +
+                "&fields[builds]=version,uploadedDate,processingState,expired,preReleaseVersion,buildBetaDetail" +
+                "&fields[preReleaseVersions]=version" +
+                "&fields[buildBetaDetails]=internalBuildState,externalBuildState";
+        using var doc = await GetAsync(q, "TestFlight 빌드 조회", ct);
+        return ParseTestFlight(doc.RootElement);
+    }
+
+    public static Snapshot ParseTestFlight(JsonElement root)
+    {
+        // included: preReleaseVersion id → 버전명, buildBetaDetail id → (내부, 외부) 상태
+        var versions = new Dictionary<string, string>();
+        var beta = new Dictionary<string, (string? Internal, string? External)>();
+        if (root.TryGetProperty("included", out var inc))
+            foreach (var x in inc.EnumerateArray())
+            {
+                var id = x.GetProperty("id").GetString()!;
+                if (!x.TryGetProperty("attributes", out var a)) continue;
+                switch (x.GetProperty("type").GetString())
+                {
+                    case "preReleaseVersions" when a.TryGetProperty("version", out var v):
+                        versions[id] = v.GetString()!;
+                        break;
+                    case "buildBetaDetails":
+                        beta[id] = (Str(a, "internalBuildState"), Str(a, "externalBuildState"));
+                        break;
+                }
+            }
+
+        string? RelId(JsonElement b, string name) =>
+            b.TryGetProperty("relationships", out var rel) && rel.TryGetProperty(name, out var r) &&
+            r.TryGetProperty("data", out var d) && d.ValueKind == JsonValueKind.Object
+                ? d.GetProperty("id").GetString()
+                : null;
+
+        foreach (var b in root.GetProperty("data").EnumerateArray()) // 최신 업로드 순
+        {
+            var a = b.GetProperty("attributes");
+            if (Str(a, "processingState") != "VALID") continue; // 처리 중·실패한 빌드는 건너뜀
+            if (a.TryGetProperty("expired", out var ex) && ex.ValueKind == JsonValueKind.True) continue;
+
+            var version = RelId(b, "preReleaseVersion") is { } vid && versions.TryGetValue(vid, out var vv) ? vv : null;
+            var (inState, exState) = RelId(b, "buildBetaDetail") is { } bid && beta.TryGetValue(bid, out var bs) ? bs : (null, null);
+            var build = Str(a, "version");
+
+            long? uploaded = DateTimeOffset.TryParse(Str(a, "uploadedDate"), out var up) ? up.ToUnixTimeSeconds() : null;
+            var live = new ReleaseInfo
+            {
+                Version = version, Build = build, State = ReleaseState.Live,
+                RawState = inState, Track = "testflight", Detail = BetaStateName(inState),
+            };
+            var exMapped = MapBetaState(exState);
+            var pending = exMapped == ReleaseState.Unknown ? null : new ReleaseInfo
+            {
+                Version = version, Build = build, State = exMapped, RawState = exState, Track = "testflight",
+            };
+            return new Snapshot { Found = true, Live = live, Pending = pending, StoreDate = uploaded };
+        }
+        return new Snapshot { Found = true }; // 아직 사용할 수 있는 빌드 없음
+    }
+
+    private static string? Str(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    /// <summary>외부 테스트 베타 심사 상태 (알릴 만한 것만)</summary>
+    public static ReleaseState MapBetaState(string? raw) => raw switch
+    {
+        "WAITING_FOR_BETA_REVIEW" or "IN_BETA_REVIEW" => ReleaseState.InReview,
+        "BETA_APPROVED" => ReleaseState.Approved,
+        "BETA_REJECTED" => ReleaseState.Rejected,
+        _ => ReleaseState.Unknown,
+    };
+
+    /// <summary>내부 테스트 상태 설명 (현황 표시용)</summary>
+    public static string? BetaStateName(string? raw) => raw switch
+    {
+        "IN_BETA_TESTING" => "테스트 중",
+        "READY_FOR_BETA_TESTING" => "테스트 가능",
+        "MISSING_EXPORT_COMPLIANCE" => "수출 규정 정보 필요",
+        "IN_EXPORT_COMPLIANCE_REVIEW" => "수출 규정 검토 중",
+        "PROCESSING" => "처리 중",
+        "PROCESSING_EXCEPTION" => "처리 오류",
+        _ => raw,
+    };
 
     public static ReleaseState MapState(string? raw) => raw switch
     {

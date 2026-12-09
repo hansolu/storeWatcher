@@ -17,8 +17,20 @@ public static class Messages
         EventKind.Approved => "심사 승인(출시 대기)",
         EventKind.Rejected => "심사 거절",
         EventKind.Removed => "스토어에서 내려감",
+        EventKind.TestBuild => "새 테스트 빌드",
         _ => k.ToString(),
     };
+
+    /// <summary>이벤트의 종류 이름. TestFlight 심사는 '베타 심사'로 구분.</summary>
+    public static string KindName(StoreEvent e) => e.Track == Watcher.TestFlightTrack
+        ? e.Kind switch
+        {
+            EventKind.InReview => "베타 심사 중",
+            EventKind.Approved => "베타 심사 승인",
+            EventKind.Rejected => "베타 심사 거절",
+            _ => KindName(e.Kind),
+        }
+        : KindName(e.Kind);
 
     public static string StateName(ReleaseState s) => s switch
     {
@@ -30,7 +42,15 @@ public static class Messages
         _ => "알 수 없음",
     };
 
-    public static string Title(StoreEvent e) => $"[{KindName(e.Kind)}] {e.AppName} · {PlatformName(e.Platform)}";
+    public static string Title(StoreEvent e) => $"[{KindName(e)}] {e.AppName} · {PlatformName(e.Platform)}{TrackSuffix(e.Track)}";
+
+    /// <summary>트랙 표시 (production·기본은 생략). 예: " TestFlight", " (internal)"</summary>
+    public static string TrackSuffix(string? track) => track switch
+    {
+        null or "" or "production" => "",
+        Watcher.TestFlightTrack => " TestFlight",
+        _ => $" ({track})",
+    };
 
     private static string V(string? v) => string.IsNullOrWhiteSpace(v) ? "-" : v;
 
@@ -38,11 +58,16 @@ public static class Messages
     public static string Body(StoreEvent e)
     {
         var sb = new StringBuilder();
-        var kind = KindName(e.Kind);
+        var kind = KindName(e);
         if (e.Kind == EventKind.Updated && !string.IsNullOrEmpty(e.PreviousVersion) && e.PreviousVersion != e.Version)
             kind += $" ({e.PreviousVersion} → {e.Version})";
         sb.AppendLine($"종류: {kind}");
-        sb.AppendLine($"플랫폼: {PlatformName(e.Platform)}" + (string.IsNullOrEmpty(e.Track) ? "" : $" ({e.Track})"));
+        sb.AppendLine($"플랫폼: {PlatformName(e.Platform)}" + (e.Track switch
+        {
+            null or "" => "",
+            Watcher.TestFlightTrack => " TestFlight",
+            _ => $" ({e.Track})",
+        }));
         sb.AppendLine($"날짜: {DateText(e)}");
         sb.AppendLine($"버전: {V(e.Version)}");
         sb.Append($"빌드: {V(e.Build)}");
@@ -124,7 +149,7 @@ public static class Messages
             ["{일시}"] = (l?.Date ?? e?.Date)?.ToString("yyyy-MM-dd HH:mm") ?? "",
             ["{플랫폼메모}"] = l?.PlatformMemo ?? memo,
             ["{메모}"] = memo,
-            ["{종류}"] = e != null ? KindName(e.Kind) : "",
+            ["{종류}"] = e != null ? KindName(e) : "",
             ["{이전버전}"] = e?.PreviousVersion ?? "",
             ["{트랙}"] = e?.Track ?? "",
             ["{감지시각}"] = e?.DetectedAt.ToString("yyyy-MM-dd HH:mm") ?? "",

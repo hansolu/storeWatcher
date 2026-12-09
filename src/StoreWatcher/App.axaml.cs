@@ -1,0 +1,157 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using StoreWatcher.Services;
+using StoreWatcher.Views;
+
+namespace StoreWatcher;
+
+public partial class App : Application
+{
+    public AppConfig Config { get; private set; } = new();
+    public AppState State { get; private set; } = new();
+    public CheckReport? LastReport { get; private set; }
+    /// <summary>창에서 아직 확인하지 않은 변경 (NEW 배지)</summary>
+    public HashSet<string> Unseen { get; } = new();
+    public bool IsChecking { get; private set; }
+    public string? LastError { get; private set; }
+
+    /// <summary>상태가 바뀌면 창 갱신</summary>
+    public event Action? Changed;
+
+    private MainWindow? _window;
+    private NativeMenuItem? _statusItem;
+    private DispatcherTimer? _timer;
+    private DateTime _lastIntervalCheck = DateTime.Now;
+
+    public static App Instance => (App)Current!;
+
+    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        Config = Storage.LoadConfig();
+        State = Storage.LoadState();
+        if (!File.Exists(Storage.ConfigPath)) Storage.Save(Config);
+
+        SetupTray();
+
+        // 켜둔 채 날짜가 바뀌거나(잠자기 후 등) 주기가 되면 자동 확인
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
+        _timer.Tick += async (_, _) =>
+        {
+            var newDay = Config.DailyCheck && (State.LastCheckedLocal?.Date ?? DateTime.MinValue) < DateTime.Today;
+            var interval = Config.IntervalHours > 0 && DateTime.Now - _lastIntervalCheck >= TimeSpan.FromHours(Config.IntervalHours);
+            if (newDay || interval) await CheckNowAsync();
+        };
+        _timer.Start();
+
+        base.OnFrameworkInitializationCompleted();
+
+        if (!Program.StartedInBackground) ShowWindow();
+        // 실행(= 로그인) 시 바로 확인
+        Dispatcher.UIThread.Post(async () => await CheckNowAsync(), DispatcherPriority.Background);
+    }
+
+    private void SetupTray()
+    {
+        _statusItem = new NativeMenuItem("아직 확인 전") { IsEnabled = false };
+
+        var open = new NativeMenuItem("창 열기");
+        open.Click += (_, _) => ShowWindow();
+        var check = new NativeMenuItem("지금 확인");
+        check.Click += async (_, _) => await CheckNowAsync();
+        var quit = new NativeMenuItem("종료");
+        quit.Click += (_, _) => (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
+
+        var menu = new NativeMenu();
+        menu.Items.Add(_statusItem);
+        menu.Items.Add(new NativeMenuItemSeparator());
+        menu.Items.Add(open);
+        menu.Items.Add(check);
+        menu.Items.Add(new NativeMenuItemSeparator());
+        menu.Items.Add(quit);
+
+        // macOS: 메뉴바용 흑백 템플릿 아이콘 / Windows: 컬러 아이콘
+        var iconFile = OperatingSystem.IsMacOS() ? "tray.png" : "tray-color.png";
+        var tray = new TrayIcon
+        {
+            Icon = new WindowIcon(AssetLoader.Open(new Uri($"avares://StoreWatcher/Assets/{iconFile}"))),
+            ToolTipText = "StoreWatcher",
+            Menu = menu,
+            IsVisible = true,
+        };
+        if (OperatingSystem.IsMacOS()) MacOSProperties.SetIsTemplateIcon(tray, true);
+        tray.Clicked += (_, _) => ShowWindow(); // Windows: 트레이 아이콘 클릭 시 창 열기
+
+        TrayIcon.SetIcons(this, new TrayIcons { tray });
+    }
+
+    public void ShowWindow()
+    {
+        if (_window == null)
+        {
+            _window = new MainWindow();
+            _window.Closed += (_, _) => _window = null;
+        }
+        _window.Topmost = Config.AlwaysOnTop;
+        _window.Show();
+        _window.Activate();
+    }
+
+    public void SaveConfig()
+    {
+        Storage.Save(Config);
+        Changed?.Invoke();
+    }
+
+    public async Task CheckNowAsync()
+    {
+        if (IsChecking) return;
+        IsChecking = true;
+        LastError = null;
+        Changed?.Invoke();
+        if (_statusItem != null) _statusItem.Header = "확인 중…";
+
+        try
+        {
+            var report = await Task.Run(() => Watcher.CheckAllAsync(Config, State));
+            LastReport = report;
+            _lastIntervalCheck = DateTime.Now;
+
+            foreach (var e in report.Events) Unseen.Add($"{e.Platform}:{e.AppKey}");
+
+            // 알림: 3건까지는 개별, 그 이상은 묶어서
+            if (report.Events.Count is > 0 and <= 3)
+                foreach (var e in report.Events) OsIntegration.Notify(Messages.Title(e), Messages.Body(e));
+            else if (report.Events.Count > 3)
+                OsIntegration.Notify($"스토어 변경 {report.Events.Count}건",
+                    string.Join("\n", report.Events.Select(e => $"{e.AppName} {Messages.PlatformName(e.Platform)} {Messages.KindName(e.Kind)} {e.Version}")));
+
+            if (!string.IsNullOrWhiteSpace(Config.SlackWebhookUrl))
+                foreach (var e in report.Events)
+                    try { await Messages.SendSlackAsync(Config.SlackWebhookUrl, e); }
+                    catch (Exception ex) { LastError = ex.Message; }
+
+            if (_statusItem != null)
+                _statusItem.Header = $"마지막 확인 {DateTime.Now:MM/dd HH:mm}" +
+                                     (report.Events.Count > 0 ? $" · 변경 {report.Events.Count}" : "") +
+                                     (report.ErrorCount > 0 ? $" · 오류 {report.ErrorCount}" : "");
+
+            if (report.Events.Count > 0) ShowWindow();
+        }
+        catch (Exception e)
+        {
+            LastError = e.Message;
+            if (_statusItem != null) _statusItem.Header = $"확인 실패: {e.Message}";
+        }
+        finally
+        {
+            IsChecking = false;
+            Changed?.Invoke();
+        }
+    }
+}

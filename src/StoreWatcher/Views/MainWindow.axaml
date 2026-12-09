@@ -1,0 +1,172 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="StoreWatcher.Views.MainWindow"
+        Title="StoreWatcher"
+        Width="560" Height="680" MinWidth="420" MinHeight="420"
+        Icon="/Assets/app.png"
+        WindowStartupLocation="CenterScreen">
+
+    <DockPanel Margin="14,10,14,14">
+
+        <!-- 헤더 -->
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+            <StackPanel>
+                <TextBlock Text="StoreWatcher" FontSize="20" FontWeight="SemiBold" />
+                <TextBlock x:Name="LastCheckedText" Classes="hint" FontSize="12" />
+                <TextBlock x:Name="ErrorText" Foreground="OrangeRed" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
+            </StackPanel>
+            <Button x:Name="CheckButton" Grid.Column="1" Content="지금 확인" Classes="accent"
+                    VerticalAlignment="Center" Click="OnCheckClick" />
+        </Grid>
+
+        <TabControl x:Name="Tabs" Padding="0,6,0,0">
+
+            <!-- ── 현황 ── -->
+            <TabItem Header="현황">
+                <ScrollViewer>
+                    <StackPanel Spacing="8">
+                        <StackPanel x:Name="StatusList" Spacing="8" />
+                        <TextBlock Classes="h2" Text="최근 알림" />
+                        <StackPanel x:Name="HistoryList" Spacing="6" />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ── 메시지 예약 ── -->
+            <TabItem Header="메시지 예약">
+                <ScrollViewer>
+                    <StackPanel Spacing="6">
+                        <TextBlock Classes="hint"
+                                   Text="기다리는 업데이트에 변경사항을 남겨두면, 스토어에 올라갔다는 알림에 함께 와요. 여러 앱·스토어를 묶으면 모두 올라갔을 때 보고문이 완성돼요." />
+                        <Border Classes="card">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="대상 앱" FontWeight="SemiBold" />
+                                <WrapPanel x:Name="ResTargetPicker" />
+                                <Grid ColumnDefinitions="*,8,*">
+                                    <TextBox x:Name="ResVersionBox" Watermark="버전 (선택, 예: 1.2.3)" />
+                                    <ComboBox x:Name="ResTriggerBox" Grid.Column="2" HorizontalAlignment="Stretch" SelectedIndex="0">
+                                        <ComboBoxItem Content="스토어에 공개되면" />
+                                        <ComboBoxItem Content="심사 단계 포함 모든 변경" />
+                                    </ComboBox>
+                                </Grid>
+                                <TextBox x:Name="ResMemoBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="70"
+                                         Watermark="변경사항 (공통) 예: 신규 스테이지 추가, 결제 버그 수정" />
+                                <Expander Header="스토어별로 변경사항이 다를 때" HorizontalAlignment="Stretch">
+                                    <StackPanel Spacing="6">
+                                        <TextBox x:Name="ResAosMemoBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="50"
+                                                 Watermark="AOS 변경사항" />
+                                        <TextBox x:Name="ResIosMemoBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="50"
+                                                 Watermark="iOS 변경사항" />
+                                    </StackPanel>
+                                </Expander>
+                                <TextBlock Text="함께 채울 보고 양식 (여러 개 선택 가능)" FontWeight="SemiBold" />
+                                <WrapPanel x:Name="ResTemplatePicker" />
+                                <Button Content="예약 추가" Classes="accent" HorizontalAlignment="Right" Click="OnAddReservationClick" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Classes="h2" Text="대기 중" />
+                        <StackPanel x:Name="ResPendingList" Spacing="6" />
+                        <TextBlock Classes="h2" Text="완료" />
+                        <StackPanel x:Name="ResDoneList" Spacing="6" />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ── 보고 양식 ── -->
+            <TabItem Header="보고 양식">
+                <ScrollViewer>
+                    <StackPanel Spacing="8">
+                        <TextBlock Classes="hint" x:Name="PlaceholderHelp" />
+                        <StackPanel x:Name="TemplateList" Spacing="8" />
+                        <Button Content="+ 새 양식" HorizontalAlignment="Left" Click="OnAddTemplateClick" />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ── 계정·앱 ── -->
+            <TabItem Header="계정·앱">
+                <ScrollViewer>
+                    <StackPanel Spacing="6">
+                        <TextBlock Classes="h2" Text="연결된 개발자 계정" />
+                        <StackPanel x:Name="AccountList" Spacing="6" />
+
+                        <Expander Header="Google Play 계정 추가 (서비스 계정 JSON 키)" HorizontalAlignment="Stretch">
+                            <StackPanel Spacing="6">
+                                <TextBox x:Name="GName" Watermark="표시 이름 (예: 회사 계정)" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="JSON 키 파일 선택" Click="OnPickGoogleKeyClick" />
+                                    <TextBlock x:Name="GKeyPath" VerticalAlignment="Center" Classes="hint" />
+                                </StackPanel>
+                                <TextBox x:Name="GTracks" Text="production" Watermark="감시할 트랙 (쉼표로 구분: production,beta,internal)" />
+                                <TextBlock Classes="hint"
+                                           Text="Google Cloud에서 서비스 계정 키(JSON)를 만들고, Play Console 사용자 및 권한에서 그 계정을 초대하세요. 자세한 방법은 README 참고." />
+                                <Button Content="연결 확인 후 추가" Classes="accent" HorizontalAlignment="Right" Click="OnAddGoogleClick" />
+                            </StackPanel>
+                        </Expander>
+
+                        <Expander Header="App Store Connect 계정 추가 (API 키)" HorizontalAlignment="Stretch">
+                            <StackPanel Spacing="6">
+                                <TextBox x:Name="AName" Watermark="표시 이름 (예: 회사 계정)" />
+                                <TextBox x:Name="AIssuer" Watermark="Issuer ID" />
+                                <TextBox x:Name="AKeyId" Watermark="Key ID" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content=".p8 키 파일 선택" Click="OnPickAppleKeyClick" />
+                                    <TextBlock x:Name="AKeyPath" VerticalAlignment="Center" Classes="hint" />
+                                </StackPanel>
+                                <TextBlock Classes="hint"
+                                           Text="App Store Connect → 사용자 및 액세스 → 통합 → App Store Connect API 에서 키를 만들 수 있어요 (역할: 개발자 이상)." />
+                                <Button Content="연결 확인 후 추가" Classes="accent" HorizontalAlignment="Right" Click="OnAddAppleClick" />
+                            </StackPanel>
+                        </Expander>
+
+                        <TextBlock x:Name="AccountMsg" TextWrapping="Wrap" FontSize="12" />
+
+                        <TextBlock Classes="h2" Text="감시 중인 앱" />
+                        <StackPanel x:Name="TargetList" Spacing="4" />
+
+                        <Expander Header="계정 없이 공개 스토어로 감시할 앱 추가" HorizontalAlignment="Stretch">
+                            <StackPanel Spacing="6">
+                                <TextBox x:Name="PName" Watermark="표시 이름" />
+                                <TextBox x:Name="PAndroid" Watermark="Android 패키지명 (예: com.company.game)" />
+                                <TextBox x:Name="PIos" Watermark="iOS 번들 ID (예: com.company.game)" />
+                                <TextBlock Classes="hint" Text="공개 스토어 정보만 확인해요. 빌드 번호·심사 상태는 알 수 없어요." />
+                                <Button Content="추가" HorizontalAlignment="Right" Click="OnAddPublicClick" />
+                            </StackPanel>
+                        </Expander>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ── 설정 ── -->
+            <TabItem Header="설정">
+                <ScrollViewer>
+                    <StackPanel Spacing="8">
+                        <CheckBox x:Name="SLogin" Content="로그인 시 자동 실행" />
+                        <CheckBox x:Name="SDaily" Content="켜둔 채 날짜가 바뀌면 자동 확인" />
+                        <CheckBox x:Name="SReview" Content="심사 상태 변경(심사 중/승인/거절)도 알림" />
+                        <CheckBox x:Name="STop" Content="창 항상 위" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="켜져 있는 동안" VerticalAlignment="Center" />
+                            <NumericUpDown x:Name="SInterval" Minimum="0" Maximum="24" Increment="1" Width="120" FormatString="0" />
+                            <TextBlock Text="시간마다 확인 (0 = 끔)" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="스토어 국가/언어" VerticalAlignment="Center" />
+                            <TextBox x:Name="SCountry" Width="60" />
+                            <TextBox x:Name="SLang" Width="60" />
+                        </StackPanel>
+                        <TextBlock Classes="h2" Text="Slack 전달 (선택)" />
+                        <TextBox x:Name="SSlack" Watermark="Incoming Webhook URL (https://hooks.slack.com/…)" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Content="설정 저장" Classes="accent" Click="OnSaveSettingsClick" />
+                            <Button Content="Slack 테스트 전송" Click="OnSlackTestClick" />
+                            <Button Content="설정 폴더 열기" Click="OnOpenFolderClick" />
+                        </StackPanel>
+                        <TextBlock x:Name="SettingsMsg" FontSize="12" TextWrapping="Wrap" />
+                        <TextBlock x:Name="VersionText" Classes="hint" Margin="0,12,0,0" />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

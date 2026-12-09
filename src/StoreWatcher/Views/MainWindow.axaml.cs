@@ -1,0 +1,591 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using StoreWatcher.Services;
+
+namespace StoreWatcher.Views;
+
+public partial class MainWindow : Window
+{
+    private static App A => App.Instance;
+    private static AppConfig Cfg => A.Config;
+
+    private string? _googleKeyJson;
+    private string? _appleKeyP8;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+
+        PlaceholderHelp.Text = "메시지 예약에 양식을 지정하면, 대상이 모두 올라갔을 때 아래 값으로 채워져요.\n" + MessageTemplate.Help;
+        VersionText.Text = $"StoreWatcher v{typeof(App).Assembly.GetName().Version?.ToString(3)} · 설정 위치: {Storage.Dir}";
+        LoadSettings();
+
+        A.Changed += OnAppChanged;
+        Closed += (_, _) => A.Changed -= OnAppChanged;
+        Deactivated += (_, _) => A.Unseen.Clear(); // 창을 봤으면 NEW 해제
+
+        RenderAll();
+    }
+
+    private void OnAppChanged() => Dispatcher.UIThread.Post(RenderDynamic);
+
+    private void RenderAll()
+    {
+        RenderDynamic();
+        RenderTemplates();
+    }
+
+    /// <summary>입력 중인 폼은 건드리지 않고 목록만 갱신</summary>
+    private void RenderDynamic()
+    {
+        CheckButton.IsEnabled = !A.IsChecking;
+        CheckButton.Content = A.IsChecking ? "확인 중…" : "지금 확인";
+        LastCheckedText.Text = A.State.LastCheckedLocal is { } t ? $"마지막 확인: {t:yyyy-MM-dd HH:mm}" : "아직 확인 전";
+        ErrorText.IsVisible = A.LastError != null;
+        ErrorText.Text = A.LastError;
+
+        RenderStatus();
+        RenderHistory();
+        RenderReservations();
+        RenderPickers();
+        RenderAccounts();
+    }
+
+    // ═════════════ 공통 UI 헬퍼 ═════════════
+
+    private static TextBlock Text(string s, double size = 12, IBrush? color = null, FontWeight weight = FontWeight.Normal) =>
+        new() { Text = s, FontSize = size, Foreground = color, FontWeight = weight, TextWrapping = TextWrapping.Wrap };
+
+    private static Button SmallButton(string label, Action onClick)
+    {
+        var b = new Button { Content = label, FontSize = 11, Padding = new(8, 2), VerticalAlignment = VerticalAlignment.Center };
+        b.Click += (_, _) => onClick();
+        return b;
+    }
+
+    private static Border Card(Control child) => new() { Child = child, Classes = { "card" } };
+
+    private static Border Badge(string text, IBrush bg) => new()
+    {
+        Background = bg, CornerRadius = new(4), Padding = new(5, 1), VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock { Text = text, Foreground = Brushes.White, FontSize = 10, FontWeight = FontWeight.Bold },
+    };
+
+    private async Task CopyAsync(string text, string what)
+    {
+        if (Clipboard != null) await Clipboard.SetTextAsync(text);
+        LastCheckedText.Text = $"'{what}' 복사됨";
+    }
+
+    private static string Rel(ReleaseInfo r) =>
+        $"v{r.Version ?? "?"}" + (r.Build != null ? $" ({r.Build})" : "");
+
+    // ═════════════ 현황 ═════════════
+
+    private void RenderStatus()
+    {
+        StatusList.Children.Clear();
+        var targets = Cfg.Targets.Where(t => t.Enabled).ToList();
+        if (targets.Count == 0)
+        {
+            StatusList.Children.Add(Text("감시할 앱이 없어요. '계정·앱' 탭에서 계정을 연결하거나 앱을 추가하세요.", 13));
+            return;
+        }
+
+        foreach (var group in targets.GroupBy(t => t.Name))
+        {
+            var body = new StackPanel { Spacing = 4 };
+            body.Children.Add(Text(group.Key, 15, weight: FontWeight.SemiBold));
+            foreach (var t in group.OrderBy(t => t.Platform))
+            {
+                var account = t.AccountId == null ? null : Cfg.Accounts.FirstOrDefault(a => a.Id == t.AccountId);
+                var tracks = account?.Platform == Platform.GooglePlay ? account.Tracks.DefaultIfEmpty("production").ToList() : new List<string> { null! };
+                foreach (var track in tracks) body.Children.Add(StatusRow(t, track));
+            }
+            StatusList.Children.Add(Card(body));
+        }
+    }
+
+    private Control StatusRow(WatchTarget t, string? track)
+    {
+        var key = Watcher.SnapshotKey(t, track);
+        A.State.Snapshots.TryGetValue(key, out var snap);
+        var result = A.LastReport?.Results.FirstOrDefault(r => r.SnapshotKey == key);
+
+        var row = new WrapPanel { Orientation = Orientation.Horizontal };
+        var label = Messages.PlatformName(t.Platform) + (track != null && track != "production" ? $"/{track}" : "");
+        row.Children.Add(new TextBlock { Text = label, Width = 110, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+
+        void Add(Control c) { c.Margin = new(0, 0, 8, 0); row.Children.Add(c); }
+
+        if (result?.Error != null)
+            Add(Text($"오류: {result.Error}", color: Brushes.OrangeRed));
+        else if (snap == null)
+            Add(Text("확인 전", color: Brushes.Gray));
+        else if (!snap.Found)
+            Add(Text("스토어에 없음 (미출시)", color: Brushes.Gray));
+        else
+        {
+            if (snap.Live != null)
+            {
+                var date = snap.StoreDate is { } d ? " · " + DateTimeOffset.FromUnixTimeSeconds(d).ToLocalTime().ToString("yyyy-MM-dd") : "";
+                Add(Text($"공개 {Rel(snap.Live)}{date}", color: Brushes.SeaGreen));
+            }
+            else Add(Text("공개된 버전 없음", color: Brushes.Gray));
+
+            if (snap.Pending != null)
+                Add(Text($"진행 {Messages.StateName(snap.Pending.State)} {Rel(snap.Pending)}",
+                    color: snap.Pending.State == ReleaseState.Rejected ? Brushes.OrangeRed : Brushes.DodgerBlue));
+        }
+
+        if (A.Unseen.Contains(t.Key)) Add(Badge("NEW", Brushes.SeaGreen));
+
+        var wrap = new Border { Child = row, Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand) };
+        ToolTip.SetTip(wrap, (t.AppKey + (snap?.ReleaseNotes is { Length: > 0 } n ? $"\n\n{n}" : "")) + "\n\n클릭: 스토어 페이지 열기");
+        var url = snap?.Url;
+        if (url != null) wrap.PointerPressed += (_, _) => OsIntegration.Open(url);
+        return wrap;
+    }
+
+    private void RenderHistory()
+    {
+        HistoryList.Children.Clear();
+        if (A.State.History.Count == 0)
+        {
+            HistoryList.Children.Add(Text("아직 감지된 변경이 없어요.", color: Brushes.Gray));
+            return;
+        }
+
+        foreach (var e in A.State.History.Take(30))
+        {
+            var body = new StackPanel { Spacing = 3 };
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            head.Children.Add(Badge(Messages.KindName(e.Kind), e.Kind switch
+            {
+                EventKind.Registered or EventKind.Updated => Brushes.SeaGreen,
+                EventKind.Rejected or EventKind.Removed => Brushes.OrangeRed,
+                _ => Brushes.DodgerBlue,
+            }));
+            head.Children.Add(Text($"{e.AppName} · {Messages.PlatformName(e.Platform)}", 13, weight: FontWeight.SemiBold));
+            body.Children.Add(head);
+            body.Children.Add(new SelectableTextBlock { Text = Messages.Body(e), FontSize = 12, TextWrapping = TextWrapping.Wrap });
+
+            var buttons = new WrapPanel();
+            buttons.Children.Add(SmallButton("알림 내용 복사", () => _ = CopyAsync($"{Messages.Title(e)}\n{Messages.Body(e)}", "알림 내용")));
+            foreach (var r in e.Reports)
+                buttons.Children.Add(SmallButton($"📋 {r.TemplateName}", () => _ = CopyAsync(r.Text, r.TemplateName)));
+            // 예약 없이도 아무 양식이나 이 이벤트로 채워서 복사
+            foreach (var tpl in Cfg.Templates.Where(tp => e.Reports.All(r => r.TemplateName != tp.Name)))
+                buttons.Children.Add(SmallButton($"{tpl.Name}로 채워 복사", () => _ = CopyAsync(Messages.Fill(tpl, e), tpl.Name)));
+            foreach (var b in buttons.Children) b.Margin = new(0, 2, 6, 0);
+            body.Children.Add(buttons);
+
+            HistoryList.Children.Add(Card(body));
+        }
+    }
+
+    private async void OnCheckClick(object? s, RoutedEventArgs e) => await A.CheckNowAsync();
+
+    // ═════════════ 메시지 예약 ═════════════
+
+    /// <summary>대상 앱/양식 체크박스 (선택 상태 유지)</summary>
+    private void RenderPickers()
+    {
+        var checkedTargets = ResTargetPicker.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag!).ToHashSet();
+        ResTargetPicker.Children.Clear();
+        foreach (var t in Cfg.Targets.Where(t => t.Enabled).OrderBy(t => t.Name).ThenBy(t => t.Platform))
+            ResTargetPicker.Children.Add(new CheckBox
+            {
+                Content = $"{t.Name} · {(t.Platform == Platform.GooglePlay ? "Android" : "iOS")}",
+                Tag = t.Key, IsChecked = checkedTargets.Contains(t.Key), Margin = new(0, 0, 12, 0),
+            });
+        if (ResTargetPicker.Children.Count == 0)
+            ResTargetPicker.Children.Add(Text("먼저 '계정·앱' 탭에서 앱을 추가하세요.", color: Brushes.Gray));
+
+        var checkedTpl = ResTemplatePicker.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag!).ToHashSet();
+        ResTemplatePicker.Children.Clear();
+        foreach (var tpl in Cfg.Templates)
+            ResTemplatePicker.Children.Add(new CheckBox
+            {
+                Content = tpl.Name, Tag = tpl.Id, IsChecked = checkedTpl.Contains(tpl.Id), Margin = new(0, 0, 12, 0),
+            });
+    }
+
+    private void OnAddReservationClick(object? s, RoutedEventArgs e)
+    {
+        var keys = ResTargetPicker.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag!).ToList();
+        if (keys.Count == 0 || new[] { ResMemoBox.Text, ResAosMemoBox.Text, ResIosMemoBox.Text }.All(string.IsNullOrWhiteSpace))
+        {
+            LastCheckedText.Text = "대상 앱과 메모를 입력하세요.";
+            return;
+        }
+
+        var names = Cfg.Targets.Where(t => keys.Contains(t.Key))
+            .GroupBy(t => t.Name)
+            .Select(g => $"{g.Key}({string.Join("/", g.Select(t => t.Platform == Platform.GooglePlay ? "Android" : "iOS"))})");
+
+        Cfg.Reservations.Add(new Reservation
+        {
+            TargetKeys = keys,
+            TargetName = string.Join(", ", names),
+            ExpectedVersion = string.IsNullOrWhiteSpace(ResVersionBox.Text) ? null : ResVersionBox.Text.Trim(),
+            Trigger = ResTriggerBox.SelectedIndex == 1 ? ReservationTrigger.AnyChange : ReservationTrigger.Published,
+            Memo = ResMemoBox.Text?.Trim() ?? "",
+            PlatformMemos = new Dictionary<string, string>
+            {
+                [nameof(Platform.GooglePlay)] = ResAosMemoBox.Text?.Trim() ?? "",
+                [nameof(Platform.AppStore)] = ResIosMemoBox.Text?.Trim() ?? "",
+            },
+            TemplateIds = ResTemplatePicker.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag!).ToList(),
+        });
+        ResMemoBox.Text = ResAosMemoBox.Text = ResIosMemoBox.Text = ResVersionBox.Text = "";
+        foreach (var c in ResTargetPicker.Children.OfType<CheckBox>().Concat(ResTemplatePicker.Children.OfType<CheckBox>())) c.IsChecked = false;
+        A.SaveConfig();
+    }
+
+    private void RenderReservations()
+    {
+        ResPendingList.Children.Clear();
+        ResDoneList.Children.Clear();
+
+        foreach (var r in Cfg.Reservations.OrderByDescending(r => r.CreatedAt))
+        {
+            var body = new StackPanel { Spacing = 3 };
+            var head = new Grid { ColumnDefinitions = new("*,Auto") };
+            var title = r.TargetName + (r.ExpectedVersion != null ? $" · v{r.ExpectedVersion}" : "") +
+                        (r.Trigger == ReservationTrigger.AnyChange ? " · 모든 변경" : " · 공개 시");
+            head.Children.Add(Text(title, 13, weight: FontWeight.SemiBold));
+            var del = SmallButton("삭제", () => { Cfg.Reservations.Remove(r); A.SaveConfig(); });
+            Grid.SetColumn(del, 1);
+            head.Children.Add(del);
+            body.Children.Add(head);
+            if (!string.IsNullOrWhiteSpace(r.Memo)) body.Children.Add(Text(r.Memo));
+            if (r.PlatformMemo(Platform.GooglePlay) is { } am) body.Children.Add(Text($"AOS: {am}"));
+            if (r.PlatformMemo(Platform.AppStore) is { } im) body.Children.Add(Text($"iOS: {im}"));
+
+            var progress = $"{r.FiredKeys.Count}/{r.TargetKeys.Count} 올라감 · 등록 {r.CreatedAt:MM/dd HH:mm}";
+            body.Children.Add(Text(progress, 11, Brushes.Gray));
+            foreach (var log in r.FiredLog) body.Children.Add(Text("✔ " + log, 11, Brushes.SeaGreen));
+
+            // 보고문 복사: 지정한 양식(없으면 전체), 지금까지 올라간 결과 기준
+            var tpls = r.TemplateIds.Select(id => Cfg.Templates.FirstOrDefault(t => t.Id == id)).OfType<MessageTemplate>().ToList();
+            if (tpls.Count == 0) tpls = Cfg.Templates;
+            var buttons = new WrapPanel();
+            foreach (var tpl in tpls)
+            {
+                var label = r.TemplateIds.Contains(tpl.Id) ? $"📋 {tpl.Name}" : $"{tpl.Name}로 복사";
+                var b = SmallButton(label, () => _ = CopyAsync(Messages.Fill(tpl, r), tpl.Name));
+                b.Margin = new(0, 2, 6, 0);
+                ToolTip.SetTip(b, r.Hits.Count == 0 ? "아직 올라간 결과가 없어요 (메모만 채워짐)" : Messages.Fill(tpl, r));
+                buttons.Children.Add(b);
+            }
+            body.Children.Add(buttons);
+
+            (r.Done ? ResDoneList : ResPendingList).Children.Add(Card(body));
+        }
+
+        if (ResPendingList.Children.Count == 0) ResPendingList.Children.Add(Text("대기 중인 예약이 없어요.", color: Brushes.Gray));
+        if (ResDoneList.Children.Count == 0) ResDoneList.Children.Add(Text("-", color: Brushes.Gray));
+    }
+
+    // ═════════════ 보고 양식 ═════════════
+
+    private void RenderTemplates()
+    {
+        TemplateList.Children.Clear();
+        foreach (var tpl in Cfg.Templates)
+        {
+            var name = new TextBox { Text = tpl.Name, Watermark = "양식 이름" };
+            var bodyBox = new TextBox { Text = tpl.Body, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 110 };
+            var status = Text("", 11, Brushes.Gray);
+
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            buttons.Children.Add(SmallButton("저장", () =>
+            {
+                tpl.Name = name.Text?.Trim() ?? "";
+                tpl.Body = bodyBox.Text ?? "";
+                A.SaveConfig();
+                status.Text = "저장됨";
+            }));
+            buttons.Children.Add(SmallButton("최근 알림으로 채워 복사", () =>
+            {
+                var last = A.State.History.FirstOrDefault();
+                _ = CopyAsync(Messages.Fill(bodyBox.Text ?? "", last), tpl.Name);
+                status.Text = last == null ? "최근 알림이 없어 날짜만 채웠어요." : $"'{last.AppName} {last.Version}' 기준으로 복사됨";
+            }));
+            buttons.Children.Add(SmallButton("삭제", () =>
+            {
+                Cfg.Templates.Remove(tpl);
+                foreach (var r in Cfg.Reservations) r.TemplateIds.Remove(tpl.Id);
+                A.SaveConfig();
+                RenderTemplates();
+            }));
+            buttons.Children.Add(status);
+
+            var body = new StackPanel { Spacing = 6 };
+            body.Children.Add(name);
+            body.Children.Add(bodyBox);
+            body.Children.Add(buttons);
+            TemplateList.Children.Add(Card(body));
+        }
+    }
+
+    private void OnAddTemplateClick(object? s, RoutedEventArgs e)
+    {
+        Cfg.Templates.Add(new MessageTemplate { Name = "새 양식", Body = "[{앱}] {플랫폼} {종류}\n버전 {버전} / 빌드 {빌드} / {날짜}\n{메모}" });
+        A.SaveConfig();
+        RenderTemplates();
+    }
+
+    // ═════════════ 계정·앱 ═════════════
+
+    private void RenderAccounts()
+    {
+        AccountList.Children.Clear();
+        foreach (var a in Cfg.Accounts)
+        {
+            var count = Cfg.Targets.Count(t => t.AccountId == a.Id);
+            var info = a.Platform == Platform.GooglePlay
+                ? $"Google Play · {a.ServiceAccountEmail} · 트랙: {string.Join(",", a.Tracks)}"
+                : $"App Store Connect · Key {a.KeyId}";
+
+            var row = new Grid { ColumnDefinitions = new("*,Auto") };
+            var left = new StackPanel();
+            left.Children.Add(Text($"{a.DisplayName} (앱 {count}개)", 13, weight: FontWeight.SemiBold));
+            left.Children.Add(Text(info, 11, Brushes.Gray));
+            row.Children.Add(left);
+
+            var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            right.Children.Add(SmallButton("앱 다시 불러오기", () => _ = SyncAccountAsync(a)));
+            right.Children.Add(SmallButton("삭제", () =>
+            {
+                Cfg.Accounts.Remove(a);
+                Cfg.Targets.RemoveAll(t => t.AccountId == a.Id);
+                SecretStore.Delete(a.Id);
+                A.SaveConfig();
+            }));
+            Grid.SetColumn(right, 1);
+            row.Children.Add(right);
+            AccountList.Children.Add(Card(row));
+        }
+        if (Cfg.Accounts.Count == 0)
+            AccountList.Children.Add(Text("연결된 계정이 없어요. 아래에서 추가하세요. (계정 없이 공개 스토어 감시도 가능)", color: Brushes.Gray));
+
+        TargetList.Children.Clear();
+        foreach (var t in Cfg.Targets.OrderBy(t => t.Name).ThenBy(t => t.Platform))
+        {
+            var src = t.AccountId == null ? "공개 스토어" : Cfg.Accounts.FirstOrDefault(a => a.Id == t.AccountId)?.DisplayName ?? "계정 없음";
+            var cb = new CheckBox
+            {
+                IsChecked = t.Enabled,
+                Content = $"{t.Name} · {Messages.PlatformName(t.Platform)} · {t.AppKey} · {src}",
+                FontSize = 12,
+            };
+            cb.IsCheckedChanged += (_, _) => { t.Enabled = cb.IsChecked == true; A.SaveConfig(); };
+
+            var row = new Grid { ColumnDefinitions = new("*,Auto") };
+            row.Children.Add(cb);
+            var del = SmallButton("삭제", () => { Cfg.Targets.Remove(t); A.SaveConfig(); });
+            Grid.SetColumn(del, 1);
+            row.Children.Add(del);
+            TargetList.Children.Add(row);
+        }
+    }
+
+    private async Task SyncAccountAsync(Account a)
+    {
+        AccountMsg.Foreground = null;
+        AccountMsg.Text = $"'{a.DisplayName}' 앱 목록 불러오는 중…";
+        try
+        {
+            var added = await Task.Run(() => Watcher.SyncAccountAsync(Cfg, a));
+            A.SaveConfig();
+            AccountMsg.Text = $"'{a.DisplayName}': 새 앱 {added}개 추가됨";
+            if (added > 0) await A.CheckNowAsync(); // 기준값 저장
+        }
+        catch (Exception ex)
+        {
+            AccountMsg.Foreground = Brushes.OrangeRed;
+            AccountMsg.Text = $"실패: {ex.Message}";
+        }
+    }
+
+    private async Task<string?> PickFileAsync(string title, string[] patterns, TextBlock pathLabel)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = title,
+            AllowMultiple = false,
+            FileTypeFilter = new[] { new FilePickerFileType(title) { Patterns = patterns }, FilePickerFileTypes.All },
+        });
+        if (files.Count == 0) return null;
+        await using var stream = await files[0].OpenReadAsync();
+        using var reader = new StreamReader(stream);
+        pathLabel.Text = files[0].Name;
+        return await reader.ReadToEndAsync();
+    }
+
+    private async void OnPickGoogleKeyClick(object? s, RoutedEventArgs e) =>
+        _googleKeyJson = await PickFileAsync("서비스 계정 JSON 키", new[] { "*.json" }, GKeyPath) ?? _googleKeyJson;
+
+    private async void OnPickAppleKeyClick(object? s, RoutedEventArgs e) =>
+        _appleKeyP8 = await PickFileAsync("App Store Connect API 키 (.p8)", new[] { "*.p8" }, AKeyPath) ?? _appleKeyP8;
+
+    private async void OnAddGoogleClick(object? s, RoutedEventArgs e)
+    {
+        if (_googleKeyJson == null) { AccountMsg.Text = "JSON 키 파일을 선택하세요."; return; }
+        try
+        {
+            var api = new GooglePlayApi(_googleKeyJson);
+            var account = new Account
+            {
+                Platform = Platform.GooglePlay,
+                DisplayName = string.IsNullOrWhiteSpace(GName.Text) ? api.ClientEmail : GName.Text.Trim(),
+                ServiceAccountEmail = api.ClientEmail,
+                Tracks = (GTracks.Text ?? "production").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
+            };
+            await AddAccountAsync(account, _googleKeyJson);
+            _googleKeyJson = null;
+            GKeyPath.Text = "";
+            GName.Text = "";
+        }
+        catch (Exception ex)
+        {
+            AccountMsg.Foreground = Brushes.OrangeRed;
+            AccountMsg.Text = $"추가 실패: {ex.Message}";
+        }
+    }
+
+    private async void OnAddAppleClick(object? s, RoutedEventArgs e)
+    {
+        if (_appleKeyP8 == null || string.IsNullOrWhiteSpace(AIssuer.Text) || string.IsNullOrWhiteSpace(AKeyId.Text))
+        {
+            AccountMsg.Text = "Issuer ID, Key ID, .p8 파일을 모두 입력하세요.";
+            return;
+        }
+        try
+        {
+            _ = new AppStoreConnectApi(AIssuer.Text, AKeyId.Text, _appleKeyP8); // 키 형식 검증
+            var account = new Account
+            {
+                Platform = Platform.AppStore,
+                DisplayName = string.IsNullOrWhiteSpace(AName.Text) ? $"App Store ({AKeyId.Text.Trim()})" : AName.Text.Trim(),
+                IssuerId = AIssuer.Text.Trim(),
+                KeyId = AKeyId.Text.Trim(),
+            };
+            await AddAccountAsync(account, _appleKeyP8);
+            _appleKeyP8 = null;
+            AKeyPath.Text = "";
+            AName.Text = AIssuer.Text = AKeyId.Text = "";
+        }
+        catch (Exception ex)
+        {
+            AccountMsg.Foreground = Brushes.OrangeRed;
+            AccountMsg.Text = $"추가 실패: {ex.Message}";
+        }
+    }
+
+    /// <summary>키 저장 → 앱 목록 조회로 연결 확인 → 실패하면 되돌림</summary>
+    private async Task AddAccountAsync(Account account, string secret)
+    {
+        AccountMsg.Foreground = null;
+        AccountMsg.Text = "연결 확인 중…";
+        SecretStore.Set(account.Id, secret);
+        Cfg.Accounts.Add(account);
+        try
+        {
+            var added = await Task.Run(() => Watcher.SyncAccountAsync(Cfg, account));
+            A.SaveConfig();
+            AccountMsg.Text = $"'{account.DisplayName}' 연결됨 · 앱 {added}개 추가";
+            await A.CheckNowAsync(); // 기준값 저장
+        }
+        catch
+        {
+            Cfg.Accounts.Remove(account);
+            SecretStore.Delete(account.Id);
+            throw;
+        }
+    }
+
+    private async void OnAddPublicClick(object? s, RoutedEventArgs e)
+    {
+        var android = PAndroid.Text?.Trim();
+        var ios = PIos.Text?.Trim();
+        if (string.IsNullOrEmpty(android) && string.IsNullOrEmpty(ios)) return;
+        var name = string.IsNullOrWhiteSpace(PName.Text) ? (android ?? ios)! : PName.Text.Trim();
+
+        if (!string.IsNullOrEmpty(android) && Cfg.Targets.All(t => t.Key != $"{Platform.GooglePlay}:{android}"))
+            Cfg.Targets.Add(new WatchTarget { Platform = Platform.GooglePlay, AppKey = android, Name = name });
+        if (!string.IsNullOrEmpty(ios) && Cfg.Targets.All(t => t.Key != $"{Platform.AppStore}:{ios}"))
+            Cfg.Targets.Add(new WatchTarget { Platform = Platform.AppStore, AppKey = ios, Name = name });
+
+        A.SaveConfig();
+        PName.Text = PAndroid.Text = PIos.Text = "";
+        await A.CheckNowAsync();
+    }
+
+    // ═════════════ 설정 ═════════════
+
+    private void LoadSettings()
+    {
+        SLogin.IsChecked = OsIntegration.IsLaunchAtLoginEnabled;
+        SDaily.IsChecked = Cfg.DailyCheck;
+        SReview.IsChecked = Cfg.NotifyReviewChanges;
+        STop.IsChecked = Cfg.AlwaysOnTop;
+        SInterval.Value = Cfg.IntervalHours;
+        SCountry.Text = Cfg.Country;
+        SLang.Text = Cfg.Lang;
+        SSlack.Text = Cfg.SlackWebhookUrl;
+    }
+
+    private void OnSaveSettingsClick(object? s, RoutedEventArgs e)
+    {
+        try
+        {
+            OsIntegration.SetLaunchAtLogin(SLogin.IsChecked == true);
+            Cfg.DailyCheck = SDaily.IsChecked == true;
+            Cfg.NotifyReviewChanges = SReview.IsChecked == true;
+            Cfg.AlwaysOnTop = STop.IsChecked == true;
+            Cfg.IntervalHours = (int)(SInterval.Value ?? 0);
+            Cfg.Country = string.IsNullOrWhiteSpace(SCountry.Text) ? "kr" : SCountry.Text.Trim().ToLowerInvariant();
+            Cfg.Lang = string.IsNullOrWhiteSpace(SLang.Text) ? "ko" : SLang.Text.Trim().ToLowerInvariant();
+            Cfg.SlackWebhookUrl = string.IsNullOrWhiteSpace(SSlack.Text) ? null : SSlack.Text.Trim();
+            Topmost = Cfg.AlwaysOnTop;
+            A.SaveConfig();
+            SettingsMsg.Foreground = Brushes.SeaGreen;
+            SettingsMsg.Text = "저장됨";
+        }
+        catch (Exception ex)
+        {
+            SettingsMsg.Foreground = Brushes.OrangeRed;
+            SettingsMsg.Text = $"저장 실패: {ex.Message}";
+        }
+    }
+
+    private async void OnSlackTestClick(object? s, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(SSlack.Text)) return;
+        try
+        {
+            await Messages.PostSlackAsync(SSlack.Text.Trim(), ":white_check_mark: StoreWatcher 연결 테스트");
+            SettingsMsg.Foreground = Brushes.SeaGreen;
+            SettingsMsg.Text = "Slack 전송 성공";
+        }
+        catch (Exception ex)
+        {
+            SettingsMsg.Foreground = Brushes.OrangeRed;
+            SettingsMsg.Text = ex.Message;
+        }
+    }
+
+    private void OnOpenFolderClick(object? s, RoutedEventArgs e)
+    {
+        Directory.CreateDirectory(Storage.Dir);
+        OsIntegration.Open(Storage.Dir);
+    }
+}

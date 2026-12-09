@@ -1,0 +1,348 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using StoreWatcher;
+using StoreWatcher.Services;
+using Xunit;
+
+public class ParserTests
+{
+    [Fact]
+    public void GooglePlay_릴리스에서_공개와_진행중을_구분한다()
+    {
+        var json = """
+        {"releases":[
+          {"releaseName":"120 (1.2.0)","track":"production","activeArtifacts":[{"versionCode":120}],"releaseLifecycleState":"RELEASE_LIFECYCLE_STATE_PUBLISHED"},
+          {"releaseName":"1.3.0","track":"production","activeArtifacts":[{"versionCode":130}],"releaseLifecycleState":"RELEASE_LIFECYCLE_STATE_IN_REVIEW"}
+        ]}
+        """;
+        var s = GooglePlayApi.ParseReleases(JsonDocument.Parse(json).RootElement, "production");
+
+        Assert.Equal("1.2.0", s.Live!.Version);
+        Assert.Equal("120", s.Live.Build);
+        Assert.Equal(ReleaseState.InReview, s.Pending!.State);
+        Assert.Equal("130", s.Pending.Build);
+    }
+
+    [Fact]
+    public void AppStoreConnect_버전과_빌드번호를_읽는다()
+    {
+        var json = """
+        {"data":[
+          {"type":"appStoreVersions","id":"v2","attributes":{"versionString":"2.1.0","appVersionState":"WAITING_FOR_REVIEW","createdDate":"2026-12-08T00:00:00Z"},
+           "relationships":{"build":{"data":{"type":"builds","id":"b2"}}}},
+          {"type":"appStoreVersions","id":"v1","attributes":{"versionString":"2.0.0","appVersionState":"READY_FOR_DISTRIBUTION","createdDate":"2026-11-01T00:00:00Z"},
+           "relationships":{"build":{"data":{"type":"builds","id":"b1"}}}}
+        ],
+        "included":[
+          {"type":"builds","id":"b1","attributes":{"version":"45"}},
+          {"type":"builds","id":"b2","attributes":{"version":"51"}}
+        ]}
+        """;
+        var s = AppStoreConnectApi.ParseVersions(JsonDocument.Parse(json).RootElement);
+
+        Assert.Equal("2.0.0", s.Live!.Version);
+        Assert.Equal("45", s.Live.Build);
+        Assert.Equal("2.1.0", s.Pending!.Version);
+        Assert.Equal("51", s.Pending.Build);
+        Assert.Equal(ReleaseState.InReview, s.Pending.State);
+    }
+}
+
+public class ChangeDetectorTests
+{
+    private static readonly WatchTarget T = new() { Platform = Platform.AppStore, AppKey = "com.test.game", Name = "테스트게임" };
+
+    private static Snapshot Snap(string? liveV, string? liveB, ReleaseState? pendingState = null, string? pv = null, string? pb = null) => new()
+    {
+        Found = true,
+        Live = liveV == null ? null : new ReleaseInfo { Version = liveV, Build = liveB, State = ReleaseState.Live },
+        Pending = pendingState == null ? null : new ReleaseInfo { Version = pv, Build = pb, State = pendingState.Value },
+    };
+
+    [Fact]
+    public void 처음은_기준값만_저장() =>
+        Assert.Empty(ChangeDetector.Compare(T, null, Snap("1.0", "1"), null, true));
+
+    [Fact]
+    public void 첫_공개는_신규등록()
+    {
+        var e = Assert.Single(ChangeDetector.Compare(T, Snap(null, null, ReleaseState.Approved, "1.0", "1"), Snap("1.0", "1"), null, true));
+        Assert.Equal(EventKind.Registered, e.Kind);
+        Assert.Equal("1.0", e.Version);
+        Assert.Equal("1", e.Build);
+    }
+
+    [Fact]
+    public void 버전이_바뀌면_업데이트()
+    {
+        var e = Assert.Single(ChangeDetector.Compare(T, Snap("1.0", "1"), Snap("1.1", "2"), null, true));
+        Assert.Equal(EventKind.Updated, e.Kind);
+        Assert.Equal("1.0", e.PreviousVersion);
+    }
+
+    [Theory]
+    [InlineData(ReleaseState.InReview, EventKind.InReview)]
+    [InlineData(ReleaseState.Approved, EventKind.Approved)]
+    [InlineData(ReleaseState.Rejected, EventKind.Rejected)]
+    public void 심사_상태_변경(ReleaseState state, EventKind expected)
+    {
+        var e = Assert.Single(ChangeDetector.Compare(T, Snap("1.0", "1"), Snap("1.0", "1", state, "1.1", "2"), null, true));
+        Assert.Equal(expected, e.Kind);
+    }
+
+    [Fact]
+    public void 심사_알림_끄면_공개만()
+    {
+        Assert.Empty(ChangeDetector.Compare(T, Snap("1.0", "1"), Snap("1.0", "1", ReleaseState.InReview, "1.1", "2"), null, false));
+    }
+
+    [Fact]
+    public void 공개스토어_모드는_날짜로_업데이트_감지()
+    {
+        var prev = Snap("Varies", null); prev.StoreDate = 100;
+        var cur = Snap("Varies", null); cur.StoreDate = 200;
+        Assert.Equal(EventKind.Updated, Assert.Single(ChangeDetector.Compare(T, prev, cur, null, true)).Kind);
+    }
+
+    [Fact]
+    public void 스토어에서_사라지면_내려감()
+    {
+        var e = Assert.Single(ChangeDetector.Compare(T, Snap("1.0", null), new Snapshot { Found = false }, null, true));
+        Assert.Equal(EventKind.Removed, e.Kind);
+    }
+}
+
+public class ReservationTests
+{
+    private static StoreEvent Ev(EventKind kind, string version, Platform p = Platform.GooglePlay, string app = "com.test.game", string name = "테스트게임") => new()
+    {
+        Kind = kind, Platform = p, AppKey = app, AppName = name, Version = version, Build = "77",
+        Date = new DateTime(2026, 12, 9, 10, 0, 0),
+    };
+
+    private static AppConfig Cfg(ReservationTrigger trigger, string? expected = null)
+    {
+        var cfg = new AppConfig();
+        cfg.Templates = new()
+        {
+            new MessageTemplate { Id = "a", Name = "보고A", Body = "{앱목록}[{앱}]\n{플랫폼목록}{OS} {버전}({빌드}) {날짜}\n{/플랫폼목록}{/앱목록}* {메모}" },
+            new MessageTemplate { Id = "b", Name = "보고B", Body = "{앱} 완료" },
+        };
+        cfg.Reservations.Add(new Reservation
+        {
+            TargetKeys = { "GooglePlay:com.test.game", "AppStore:com.test.game" },
+            Memo = "신규 스테이지 추가",
+            ExpectedVersion = expected,
+            Trigger = trigger,
+            TemplateIds = { "a", "b" },
+        });
+        return cfg;
+    }
+
+    [Fact]
+    public void 공개되면_메모를_붙이고_모두_올라가면_여러_양식을_채운다()
+    {
+        var cfg = Cfg(ReservationTrigger.Published);
+        var aos = Ev(EventKind.Updated, "1.2.0");
+        Watcher.ApplyReservations(cfg, new() { aos });
+
+        Assert.Equal("신규 스테이지 추가", aos.Memo);
+        Assert.Empty(aos.Reports);                  // iOS 대기 중
+        Assert.Contains("AppStore:com.test.game", aos.WaitingFor ?? "AppStore:com.test.game");
+        Assert.False(cfg.Reservations[0].Done);
+
+        var ios = Ev(EventKind.Updated, "1.2.0", Platform.AppStore);
+        Watcher.ApplyReservations(cfg, new() { ios });
+        Assert.True(cfg.Reservations[0].Done);
+        Assert.Equal(2, ios.Reports.Count);
+        Assert.Equal("[테스트게임]\nAOS 1.2.0(77) 2026-12-09\niOS 1.2.0(77) 2026-12-09\n* 신규 스테이지 추가\n", ios.Reports[0].Text);
+        Assert.Equal("테스트게임 완료\n", ios.Reports[1].Text);
+        Assert.Contains("보고문 2개 준비됨: 보고A, 보고B", Messages.Body(ios));
+    }
+
+    [Fact]
+    public void 공개시_예약은_심사중에는_발동안함()
+    {
+        var cfg = Cfg(ReservationTrigger.Published);
+        var e = Ev(EventKind.InReview, "1.2.0");
+        Watcher.ApplyReservations(cfg, new() { e });
+        Assert.Null(e.Memo);
+    }
+
+    [Fact]
+    public void 모든변경_예약은_심사중에도_메모를_붙이고_공개때_기록()
+    {
+        var cfg = Cfg(ReservationTrigger.AnyChange);
+        var review = Ev(EventKind.InReview, "1.2.0");
+        Watcher.ApplyReservations(cfg, new() { review });
+        Assert.Equal("신규 스테이지 추가", review.Memo);
+        Assert.Empty(cfg.Reservations[0].FiredKeys);
+
+        Watcher.ApplyReservations(cfg, new() { Ev(EventKind.Updated, "1.2.0") });
+        Assert.Single(cfg.Reservations[0].Hits);
+    }
+
+    [Fact]
+    public void 버전이_다르면_발동안함()
+    {
+        var cfg = Cfg(ReservationTrigger.Published, "v1.3.0");
+        var e = Ev(EventKind.Updated, "1.2.0");
+        Watcher.ApplyReservations(cfg, new() { e });
+        Assert.Null(e.Memo);
+
+        var ok = Ev(EventKind.Updated, "1.3.0");
+        Watcher.ApplyReservations(cfg, new() { ok });
+        Assert.NotNull(ok.Memo);
+    }
+
+    [Fact]
+    public void 알림_본문에_종류_플랫폼_날짜_버전_빌드가_있다()
+    {
+        var e = Ev(EventKind.Updated, "1.2.0");
+        e.PreviousVersion = "1.1.0";
+        e.DateFromStore = true;
+        var body = Messages.Body(e);
+        Assert.Contains("종류: 업데이트 (1.1.0 → 1.2.0)", body);
+        Assert.Contains("플랫폼: Google Play", body);
+        Assert.Contains("날짜: 2026-12-09 10:00", body);
+        Assert.Contains("버전: 1.2.0", body);
+        Assert.Contains("빌드: 77", body);
+    }
+}
+
+/// <summary>회사 보고 형식 4가지가 그대로 나오는지</summary>
+public class CompanyFormatTests
+{
+    private static readonly List<MessageTemplate> Tpl = MessageTemplate.Defaults();
+    private static MessageTemplate T(string name) => Tpl.First(t => t.Name == name);
+
+    private static Reservation Res(string memo, params (string app, Platform p, string ver, string build)[] hits)
+    {
+        var r = new Reservation { Memo = memo };
+        foreach (var (app, p, ver, build) in hits)
+        {
+            var key = $"{p}:{app}";
+            r.TargetKeys.Add(key);
+            r.FiredKeys.Add(key);
+            r.Hits.Add(new ReservationHit { TargetKey = key, AppName = app, Platform = p, Version = ver, Build = build, Date = new DateTime(2026, 12, 9) });
+        }
+        return r;
+    }
+
+    [Fact]
+    public void 기본_형식()
+    {
+        var r = Res("버그 수정", ("앱A", Platform.GooglePlay, "1.0.1", "12"), ("앱A", Platform.AppStore, "1.0.1", "13"));
+        Assert.Equal("""
+            [앱A]
+            AOS : 1.0.1 (12) / 2026-12-09
+            iOS : 1.0.1 (13) / 2026-12-09
+
+            * 버그 수정
+
+            """, Messages.Fill(T("기본 형식"), r));
+    }
+
+    [Fact]
+    public void 스토어별_변경사항_다름()
+    {
+        var r = Res("", ("앱A", Platform.AppStore, "1.0.1", "13"), ("앱A", Platform.GooglePlay, "1.0.1", "12"));
+        r.PlatformMemos["GooglePlay"] = "변경사항1";
+        r.PlatformMemos["AppStore"] = "변경사항2";
+        Assert.Equal("""
+            [앱A]
+            AOS : 1.0.1 (12) / 2026-12-09
+
+            * 변경사항1
+
+
+            iOS : 1.0.1 (13) / 2026-12-09
+
+            * 변경사항2
+
+            """, Messages.Fill(T("스토어별 변경사항 다름"), r));
+    }
+
+    [Fact]
+    public void 여러_앱_일괄()
+    {
+        var r = Res("공통 변경사항",
+            ("앱1", Platform.GooglePlay, "2.0.0", "20"), ("앱1", Platform.AppStore, "2.0.0", "21"),
+            ("앱2", Platform.GooglePlay, "3.0.0", "30"), ("앱2", Platform.AppStore, "3.0.0", "31"));
+        Assert.Equal("""
+            * 공통 변경사항
+
+            [앱1]
+            AOS : 2.0.0 (20) / 2026-12-09
+            iOS : 2.0.0 (21) / 2026-12-09
+            [앱2]
+            AOS : 3.0.0 (30) / 2026-12-09
+            iOS : 3.0.0 (31) / 2026-12-09
+
+            """, Messages.Fill(T("여러 앱 일괄"), r));
+    }
+
+    [Fact]
+    public void 여러_앱_일괄_한쪽_스토어만()
+    {
+        var r = Res("ATT 정책 대응 일괄 업데이트(iOS)",
+            ("앱1", Platform.AppStore, "2.0.1", "22"), ("앱2", Platform.AppStore, "3.0.1", "32"), ("앱3", Platform.AppStore, "1.1.0", "5"));
+        Assert.Equal("""
+            * ATT 정책 대응 일괄 업데이트(iOS)
+
+            [앱1]
+            iOS : 2.0.1 (22) / 2026-12-09
+            [앱2]
+            iOS : 3.0.1 (32) / 2026-12-09
+            [앱3]
+            iOS : 1.1.0 (5) / 2026-12-09
+
+            """, Messages.Fill(T("여러 앱 일괄"), r));
+    }
+}
+
+public class AuthTests
+{
+    private static byte[] B64UrlDecode(string s)
+    {
+        s = s.Replace('-', '+').Replace('_', '/');
+        return Convert.FromBase64String(s.PadRight(s.Length + (4 - s.Length % 4) % 4, '='));
+    }
+
+    [Fact]
+    public void Google_서비스계정_JWT_서명이_검증된다()
+    {
+        using var rsa = RSA.Create(2048);
+        var json = JsonSerializer.Serialize(new
+        {
+            type = "service_account",
+            client_email = "bot@proj.iam.gserviceaccount.com",
+            private_key = rsa.ExportPkcs8PrivateKeyPem(),
+            token_uri = "https://oauth2.googleapis.com/token",
+        });
+        var jwt = new GooglePlayApi(json).CreateAssertion(DateTimeOffset.UtcNow).Split('.');
+
+        Assert.True(rsa.VerifyData(Encoding.ASCII.GetBytes($"{jwt[0]}.{jwt[1]}"), B64UrlDecode(jwt[2]),
+            HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        var payload = JsonDocument.Parse(B64UrlDecode(jwt[1])).RootElement;
+        Assert.Equal("bot@proj.iam.gserviceaccount.com", payload.GetProperty("iss").GetString());
+        Assert.Contains("androidpublisher", payload.GetProperty("scope").GetString());
+    }
+
+    [Fact]
+    public void AppStoreConnect_ES256_토큰_서명이_검증된다()
+    {
+        using var ec = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var jwt = new AppStoreConnectApi("issuer-1", "KEY123", ec.ExportPkcs8PrivateKeyPem()).CreateToken(DateTimeOffset.UtcNow).Split('.');
+
+        var sig = B64UrlDecode(jwt[2]);
+        Assert.Equal(64, sig.Length); // r||s
+        Assert.True(ec.VerifyData(Encoding.ASCII.GetBytes($"{jwt[0]}.{jwt[1]}"), sig, HashAlgorithmName.SHA256));
+        var header = JsonDocument.Parse(B64UrlDecode(jwt[0])).RootElement;
+        Assert.Equal("KEY123", header.GetProperty("kid").GetString());
+        var payload = JsonDocument.Parse(B64UrlDecode(jwt[1])).RootElement;
+        Assert.Equal("appstoreconnect-v1", payload.GetProperty("aud").GetString());
+        Assert.True(payload.GetProperty("exp").GetInt64() - payload.GetProperty("iat").GetInt64() <= 1200);
+    }
+}

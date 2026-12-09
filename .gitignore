@@ -1,0 +1,11 @@
+bin/
+obj/
+dist/
+.vs/
+.idea/
+*.user
+.DS_Store
+TestResults/
+# 계정 키를 실수로 커밋하지 않도록
+*.p8
+*service-account*.json

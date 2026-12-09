@@ -1,0 +1,33 @@
+# 계정 키 발급 방법
+
+StoreWatcher는 **읽기 권한만** 사용합니다. 키는 내 PC(키체인/DPAPI)에만 저장됩니다.
+
+## Google Play — 서비스 계정 JSON 키
+
+1. [Google Cloud Console](https://console.cloud.google.com/)에서 프로젝트를 하나 고르거나 만듭니다.
+2. **API 및 서비스 → 라이브러리**에서 아래 두 API를 **사용 설정**합니다.
+   - Google Play Android Developer API
+   - Google Play Developer Reporting API (앱 목록 자동 불러오기용)
+3. **IAM 및 관리자 → 서비스 계정 → 서비스 계정 만들기** (역할은 지정하지 않아도 됩니다)
+4. 만든 서비스 계정 → **키 → 키 추가 → 새 키 만들기 → JSON** → 파일이 다운로드됩니다.
+5. [Play Console](https://play.google.com/console) → **사용자 및 권한 → 새 사용자 초대**
+   - 이메일: 서비스 계정 이메일 (`…@….iam.gserviceaccount.com`)
+   - 권한: **앱 정보 보기(읽기 전용)** 를 포함해 감시할 앱에 권한 부여
+   - 릴리스 조회에서 권한 오류(403)가 나면 **출시 관리** 관련 권한을 추가해 보세요.
+6. StoreWatcher → **계정·앱 → Google Play 계정 추가** → JSON 파일 선택
+   - 감시할 트랙: 기본 `production`. 테스트 트랙도 보려면 `production,beta,alpha,internal` 처럼 입력
+
+> 권한이 반영되기까지 몇 분~최대 하루가 걸릴 수 있습니다.
+
+## App Store — App Store Connect API 키
+
+1. [App Store Connect](https://appstoreconnect.apple.com/) → **사용자 및 액세스 → 통합 → App Store Connect API**
+2. **팀 키** 탭에서 키 생성 (역할: 앱 정보·버전을 볼 수 있는 역할. 개발자로 조회가 안 되면 앱 관리로)
+3. 페이지 상단의 **Issuer ID**, 키 목록의 **Key ID**를 복사
+4. **API 키 다운로드**로 `.p8` 파일 저장 (한 번만 받을 수 있으니 잘 보관)
+5. StoreWatcher → **계정·앱 → App Store Connect 계정 추가** → Issuer ID, Key ID, .p8 파일 입력
+
+## 계정 없이 쓰기
+
+**계정·앱 → 계정 없이 공개 스토어로 감시할 앱 추가**에 패키지명/번들 ID만 넣으면 공개 스토어 정보로 확인합니다.
+(다른 회사 앱도 가능. 단, 빌드 번호와 심사 상태는 알 수 없음)

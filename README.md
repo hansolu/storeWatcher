@@ -9,6 +9,7 @@ Windows · macOS 지원 (C# .NET 8 + Avalonia).
 
 | 기능 | 설명 |
 |---|---|
+| 화면 고양이 | 화면에 고양이가 상주. 변경이 생기면 머리 위에 **!** → 클릭하면 말풍선으로 알려줌. 드래그로 위치 이동, 우클릭 메뉴(지금 확인·설정 열기·종료) |
 | 자동 확인 | 컴퓨터를 켜고 로그인하면 확인, 켜둔 채 날짜가 바뀌면 다시 확인 (선택: N시간마다) |
 | 수동 확인 | 메뉴바/트레이 아이콘 → **지금 확인** |
 | 계정 연동 | 내 **Google Play Console**·**App Store Connect** 계정을 연결하면 앱 목록을 자동으로 불러옴 (누구나 자기 계정으로 사용 가능) |
@@ -53,7 +54,13 @@ Windows · macOS 지원 (C# .NET 8 + Avalonia).
 # 개발 중 실행 / 창 없이 1회 확인
 dotnet run --project src/StoreWatcher
 dotnet run --project src/StoreWatcher -- --check-once
+
+# 고양이 말풍선 확인 (예시 소식 2개, 설치된 앱과 설정 분리)
+STOREWATCHER_DIR=/tmp/sw-test dotnet run --project src/StoreWatcher -- --cat-demo
 ```
+
+고양이 그림은 `scripts/cat_sprites.py`로 만든 픽셀아트(`src/StoreWatcher/Assets/Cat/*.png`)예요.
+다른 그림으로 바꾸려면 같은 이름·크기(136x96, 배경 투명)의 PNG로 교체하면 됩니다.
 
 ## 계정 연결
 앱의 **계정·앱** 탭에서 추가합니다. 키 발급 방법은 [docs/ACCOUNT_SETUP.md](docs/ACCOUNT_SETUP.md) 참고.

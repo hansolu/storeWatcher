@@ -6,6 +6,8 @@ namespace StoreWatcher;
 internal static class Program
 {
     public static bool StartedInBackground { get; private set; }
+    /// <summary>개발용: 고양이에게 예시 소식을 넣어 말풍선 확인 (--cat-demo)</summary>
+    public static bool CatDemo { get; private set; }
 
     [STAThread]
     public static int Main(string[] args)
@@ -23,6 +25,7 @@ internal static class Program
         }
 
         StartedInBackground = args.Contains(OsIntegration.BackgroundArg);
+        CatDemo = args.Contains("--cat-demo");
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
         return 0;
     }

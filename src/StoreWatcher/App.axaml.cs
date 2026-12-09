@@ -16,6 +16,8 @@ public partial class App : Application
     public CheckReport? LastReport { get; private set; }
     /// <summary>창에서 아직 확인하지 않은 변경 (NEW 배지)</summary>
     public HashSet<string> Unseen { get; } = new();
+    /// <summary>고양이가 아직 말해주지 않은 변경 (머리 위 ! 표시)</summary>
+    public List<StoreEvent> CatNews { get; } = new();
     public bool IsChecking { get; private set; }
     public string? LastError { get; private set; }
 
@@ -23,6 +25,7 @@ public partial class App : Application
     public event Action? Changed;
 
     private MainWindow? _window;
+    private CatWindow? _cat;
     private NativeMenuItem? _statusItem;
     private DispatcherTimer? _timer;
     private DateTime _lastIntervalCheck = DateTime.Now;
@@ -35,7 +38,8 @@ public partial class App : Application
     {
         Config = Storage.LoadConfig();
         State = Storage.LoadState();
-        if (!File.Exists(Storage.ConfigPath)) Storage.Save(Config);
+        var firstRun = !File.Exists(Storage.ConfigPath);
+        if (firstRun) Storage.Save(Config);
 
         SetupTray();
 
@@ -51,7 +55,15 @@ public partial class App : Application
 
         base.OnFrameworkInitializationCompleted();
 
-        if (!Program.StartedInBackground) ShowWindow();
+        // 평소엔 화면에 고양이만. 처음 실행이면 계정 연결을 위해 설정 창도 연다.
+        ShowCat();
+        if (firstRun) ShowWindow();
+        if (Program.CatDemo)
+        {
+            CatNews.Add(new StoreEvent { Kind = EventKind.Updated, Platform = Platform.GooglePlay, AppName = "내 게임", Version = "1.2.3", PreviousVersion = "1.2.2", Memo = "신규 스테이지 추가" });
+            CatNews.Add(new StoreEvent { Kind = EventKind.Approved, Platform = Platform.AppStore, AppName = "내 게임", Version = "1.2.3" });
+            return;
+        }
         // 실행(= 로그인) 시 바로 확인
         Dispatcher.UIThread.Post(async () => await CheckNowAsync(), DispatcherPriority.Background);
     }
@@ -60,8 +72,10 @@ public partial class App : Application
     {
         _statusItem = new NativeMenuItem("아직 확인 전") { IsEnabled = false };
 
-        var open = new NativeMenuItem("창 열기");
+        var open = new NativeMenuItem("설정 열기");
         open.Click += (_, _) => ShowWindow();
+        var callCat = new NativeMenuItem("고양이 불러오기");
+        callCat.Click += (_, _) => { ShowCat(); _cat?.ResetPosition(); };
         var check = new NativeMenuItem("지금 확인");
         check.Click += async (_, _) => await CheckNowAsync();
         var quit = new NativeMenuItem("종료");
@@ -72,6 +86,7 @@ public partial class App : Application
         menu.Items.Add(new NativeMenuItemSeparator());
         menu.Items.Add(open);
         menu.Items.Add(check);
+        menu.Items.Add(callCat);
         menu.Items.Add(new NativeMenuItemSeparator());
         menu.Items.Add(quit);
 
@@ -102,6 +117,16 @@ public partial class App : Application
         _window.Activate();
     }
 
+    public void ShowCat()
+    {
+        if (_cat == null)
+        {
+            _cat = new CatWindow();
+            _cat.Closed += (_, _) => _cat = null;
+        }
+        _cat.Show();
+    }
+
     public void SaveConfig()
     {
         Storage.Save(Config);
@@ -123,6 +148,7 @@ public partial class App : Application
             _lastIntervalCheck = DateTime.Now;
 
             foreach (var e in report.Events) Unseen.Add($"{e.Platform}:{e.AppKey}");
+            CatNews.AddRange(report.Events);
 
             // 알림: 3건까지는 개별, 그 이상은 묶어서
             if (report.Events.Count is > 0 and <= 3)
@@ -141,7 +167,7 @@ public partial class App : Application
                                      (report.Events.Count > 0 ? $" · 변경 {report.Events.Count}" : "") +
                                      (report.ErrorCount > 0 ? $" · 오류 {report.ErrorCount}" : "");
 
-            if (report.Events.Count > 0) ShowWindow();
+            // 변경이 있으면 창을 띄우는 대신 고양이 머리 위에 ! 가 뜬다 (클릭하면 말풍선)
         }
         catch (Exception e)
         {

@@ -99,6 +99,9 @@ public sealed class AppConfig
     /// <summary>공개 스토어 업데이트 시각이 감지 시각과 이 시간 이내로 차이 나면 공개 시각을 날짜로 사용</summary>
     public double StoreDateToleranceHours { get; set; } = 12;
     public string? SlackWebhookUrl { get; set; }
+    /// <summary>화면 고양이 위치 (고양이 발밑 가운데, 화면 좌표). 없으면 주 화면 오른쪽 아래.</summary>
+    public int? CatX { get; set; }
+    public int? CatY { get; set; }
 
     public List<Account> Accounts { get; set; } = new();
     public List<WatchTarget> Targets { get; set; } = new();

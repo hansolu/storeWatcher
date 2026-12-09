@@ -11,8 +11,10 @@ namespace StoreWatcher.Services;
 /// </summary>
 public static class Storage
 {
-    public static string Dir { get; set; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StoreWatcher");
+    public static string Dir { get; set; } =
+        Environment.GetEnvironmentVariable("STOREWATCHER_DIR") is { Length: > 0 } dir
+            ? dir // 개발·테스트용: 설치된 앱과 설정을 분리해서 실행
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StoreWatcher");
 
     public static string ConfigPath => Path.Combine(Dir, "config.json");
     public static string StatePath => Path.Combine(Dir, "state.json");

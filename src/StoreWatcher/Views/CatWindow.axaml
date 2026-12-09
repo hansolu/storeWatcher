@@ -1,0 +1,74 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="StoreWatcher.Views.CatWindow"
+        Title="StoreWatcher"
+        SystemDecorations="None"
+        Background="Transparent"
+        TransparencyLevelHint="Transparent"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Topmost="True"
+        CanResize="False"
+        SizeToContent="WidthAndHeight">
+
+    <Window.Styles>
+        <Style Selector="Button.bubble">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Padding" Value="10,3" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Background" Value="#FFE6C9" />
+            <Setter Property="Foreground" Value="#4A342E" />
+        </Style>
+        <Style Selector="Button.bubble:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#FFD3A6" />
+            <Setter Property="Foreground" Value="#4A342E" />
+        </Style>
+    </Window.Styles>
+
+    <StackPanel x:Name="Root">
+
+        <!-- 말풍선 -->
+        <StackPanel x:Name="Bubble" IsVisible="False" Margin="0,0,0,-2">
+            <Border Background="#FFF8EC" BorderBrush="#4A342E" BorderThickness="2" CornerRadius="14"
+                    Padding="12,9" MaxWidth="280" MinWidth="150">
+                <StackPanel Spacing="6">
+                    <StackPanel x:Name="BubbleBody" Spacing="3" />
+                    <StackPanel x:Name="BubbleButtons" Orientation="Horizontal" Spacing="6" />
+                </StackPanel>
+            </Border>
+            <!-- 말풍선 꼬리 (고양이 머리 쪽을 가리킴) -->
+            <Canvas x:Name="BubbleTail" Width="18" Height="10" Margin="0,-2,0,0">
+                <Path Data="M0,0 L9,10 L18,0 Z" Fill="#FFF8EC" />
+                <Path Data="M0,0 L9,10 L18,0" Stroke="#4A342E" StrokeThickness="2" />
+            </Canvas>
+        </StackPanel>
+
+        <!-- 고양이 (Background 를 줘야 투명한 곳도 클릭·드래그가 됨) -->
+        <Grid x:Name="CatArea" Width="136" Height="112" Background="#01000000" Cursor="Hand">
+            <Grid.ContextMenu>
+                <ContextMenu>
+                    <MenuItem Header="지금 확인" Click="OnMenuCheck" />
+                    <MenuItem Header="설정 열기" Click="OnMenuSettings" />
+                    <Separator />
+                    <MenuItem Header="종료" Click="OnMenuQuit" />
+                </ContextMenu>
+            </Grid.ContextMenu>
+
+            <Image x:Name="CatImage" Width="136" Height="96" VerticalAlignment="Bottom"
+                   RenderOptions.BitmapInterpolationMode="None" />
+
+            <!-- 머리 위 ! 표시 -->
+            <Border x:Name="Marker" IsVisible="False" Width="22" Height="22" CornerRadius="11"
+                    Background="#F25C54" BorderBrush="#4A342E" BorderThickness="2"
+                    HorizontalAlignment="Left" VerticalAlignment="Top" Margin="100,0,0,0">
+                <TextBlock x:Name="MarkerText" Text="!" Foreground="White" FontWeight="Bold" FontSize="13"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+
+            <!-- 잠잘 때 Zz -->
+            <TextBlock x:Name="Zzz" IsVisible="False" Text="z" FontWeight="Bold" FontSize="14"
+                       Foreground="#7A8BA6" HorizontalAlignment="Left" VerticalAlignment="Top"
+                       Margin="104,4,0,0" />
+        </Grid>
+    </StackPanel>
+</Window>

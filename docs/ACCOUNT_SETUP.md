@@ -2,6 +2,8 @@
 
 StoreWatcher는 **읽기 권한만** 사용합니다. 키는 내 PC(키체인/DPAPI)에만 저장됩니다.
 
+> 앱 안의 **연결 도우미**(현황 탭 또는 계정·앱 탭의 버튼)가 아래 과정을 한 단계씩 안내해요. 이 문서는 같은 내용을 글로 정리한 것이에요.
+
 ## Google Play — 서비스 계정 JSON 키
 
 1. [Google Cloud Console](https://console.cloud.google.com/)에서 프로젝트를 하나 고르거나 만듭니다.

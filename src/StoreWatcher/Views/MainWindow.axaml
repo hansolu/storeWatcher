@@ -98,8 +98,11 @@
                                     <TextBlock x:Name="GKeyPath" VerticalAlignment="Center" Classes="hint" />
                                 </StackPanel>
                                 <TextBox x:Name="GTracks" Text="production" Watermark="감시할 트랙 (쉼표로 구분: production,beta,internal)" />
-                                <TextBlock Classes="hint"
-                                           Text="Google Cloud에서 서비스 계정 키(JSON)를 만들고, Play Console 사용자 및 권한에서 그 계정을 초대하세요. 자세한 방법은 README 참고." />
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Classes="hint" VerticalAlignment="Center"
+                                               Text="JSON 키가 아직 없다면 연결 도우미를 따라 하세요. 키 만들기부터 Play Console 초대, 연결 확인까지 한 단계씩 안내해요." />
+                                    <Button Grid.Column="1" Content="연결 도우미" Margin="8,0,0,0" Click="OnGoogleGuideClick" />
+                                </Grid>
                                 <Button Content="연결 확인 후 추가" Classes="accent" HorizontalAlignment="Right" Click="OnAddGoogleClick" />
                             </StackPanel>
                         </Expander>
@@ -115,8 +118,11 @@
                                 </StackPanel>
                                 <CheckBox x:Name="ATestFlight" IsChecked="True"
                                           Content="TestFlight 빌드도 확인 (새 빌드 업로드, 외부 테스트 베타 심사)" />
-                                <TextBlock Classes="hint"
-                                           Text="App Store Connect → 사용자 및 액세스 → 통합 → App Store Connect API 에서 키를 만들 수 있어요 (역할: 개발자 이상)." />
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Classes="hint" VerticalAlignment="Center"
+                                               Text="API 키가 아직 없다면 연결 도우미를 따라 하세요. 키 만들기부터 연결 확인까지 한 단계씩 안내해요." />
+                                    <Button Grid.Column="1" Content="연결 도우미" Margin="8,0,0,0" Click="OnAppleGuideClick" />
+                                </Grid>
                                 <Button Content="연결 확인 후 추가" Classes="accent" HorizontalAlignment="Right" Click="OnAddAppleClick" />
                             </StackPanel>
                         </Expander>

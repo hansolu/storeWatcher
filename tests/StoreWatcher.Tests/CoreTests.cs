@@ -452,3 +452,55 @@ public class AuthTests
         Assert.True(payload.GetProperty("exp").GetInt64() - payload.GetProperty("iat").GetInt64() <= 1200);
     }
 }
+
+public class SetupHelpTests
+{
+    [Theory]
+    [InlineData("storewatcher", true)]
+    [InlineData("store-watcher-01", true)]
+    [InlineData("sw", false)]               // 너무 짧음
+    [InlineData("StoreWatcher", false)]     // 대문자
+    [InlineData("1storewatcher", false)]    // 숫자로 시작
+    [InlineData("storewatcher-", false)]    // 하이픈으로 끝남
+    [InlineData("store_watcher", false)]    // 밑줄
+    public void 서비스_계정_ID_규칙(string id, bool ok) =>
+        Assert.Equal(ok, SetupHelp.IsValidServiceAccountId(id));
+
+    [Theory]
+    [InlineData("AuthKey_2X9R4HXF34.p8", "2X9R4HXF34")]
+    [InlineData("AuthKey_2X9R4HXF34 (1).p8", "2X9R4HXF34")] // 같은 파일을 두 번 받은 경우
+    [InlineData("/Users/me/Downloads/AuthKey_ABCDE12345.p8", "ABCDE12345")]
+    [InlineData("mykey.p8", null)]
+    public void p8_파일명에서_KeyID를_뽑는다(string file, string? expected) =>
+        Assert.Equal(expected, SetupHelp.KeyIdFromFileName(file));
+
+    [Fact]
+    public void Apple_ID_형식_검사()
+    {
+        Assert.True(SetupHelp.IsValidIssuerId("57246542-96fe-1a63-e053-0824d011072a"));
+        Assert.False(SetupHelp.IsValidIssuerId("57246542"));
+        Assert.True(SetupHelp.IsValidKeyId("2X9R4HXF34"));
+        Assert.False(SetupHelp.IsValidKeyId("2x9r4hxf3"));
+    }
+
+    [Fact]
+    public void 연결_오류를_할_일로_설명한다()
+    {
+        static HttpRequestException Err(int code, string body) =>
+            new($"요청 실패 ({code}): {body}", null, (System.Net.HttpStatusCode)code);
+
+        Assert.Contains("API가 아직 꺼져", SetupHelp.Explain(Platform.GooglePlay,
+            Err(403, """{"error":{"status":"PERMISSION_DENIED","details":[{"reason":"SERVICE_DISABLED"}]}}""")));
+        Assert.Contains("Play Console", SetupHelp.Explain(Platform.GooglePlay,
+            Err(403, """{"error":{"message":"The caller does not have permission","status":"PERMISSION_DENIED"}}""")));
+        Assert.Contains("새 키", SetupHelp.Explain(Platform.GooglePlay, Err(400, """{"error":"invalid_grant"}""")));
+        Assert.Contains("서로 맞지 않아요", SetupHelp.Explain(Platform.AppStore, Err(401, "NOT_AUTHORIZED")));
+        Assert.Contains("앱 관리", SetupHelp.Explain(Platform.AppStore, Err(403, "FORBIDDEN")));
+        Assert.Contains("인터넷", SetupHelp.Explain(Platform.AppStore, new HttpRequestException("No such host")));
+        Assert.Null(SetupHelp.Explain(Platform.AppStore, Err(500, "boom")));
+    }
+
+    [Fact]
+    public void 관리자_부탁_문구에_서비스_계정_이메일이_들어간다() =>
+        Assert.Contains("bot@proj.iam.gserviceaccount.com", SetupHelp.GooglePlayInviteRequest("bot@proj.iam.gserviceaccount.com"));
+}

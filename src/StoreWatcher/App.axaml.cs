@@ -133,6 +133,33 @@ public partial class App : Application
         Changed?.Invoke();
     }
 
+    /// <summary>키 저장 → 앱 목록 조회로 연결 확인 → 실패하면 되돌림. 새로 추가된 앱 수를 돌려줌</summary>
+    public async Task<int> AddAccountAsync(Account account, string secret)
+    {
+        SecretStore.Set(account.Id, secret);
+        Config.Accounts.Add(account);
+        try
+        {
+            var added = await Task.Run(() => Watcher.SyncAccountAsync(Config, account));
+            SaveConfig();
+            _ = CheckNowAsync(); // 기준값 저장
+            return added;
+        }
+        catch
+        {
+            Config.Accounts.Remove(account);
+            SecretStore.Delete(account.Id);
+            throw;
+        }
+    }
+
+    /// <summary>계정 연결 도우미 열기</summary>
+    public void ShowSetupGuide(Platform platform, Window? owner = null)
+    {
+        var w = new SetupGuideWindow(platform);
+        if (owner != null) w.Show(owner); else w.Show();
+    }
+
     public async Task CheckNowAsync()
     {
         if (IsChecking) return;

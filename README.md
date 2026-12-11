@@ -63,7 +63,7 @@ STOREWATCHER_DIR=/tmp/sw-test dotnet run --project src/StoreWatcher -- --cat-dem
 다른 그림으로 바꾸려면 같은 이름·크기(136x96, 배경 투명)의 PNG로 교체하면 됩니다.
 
 ## 계정 연결
-앱의 **계정·앱** 탭에서 추가합니다. 키 발급 방법은 [docs/ACCOUNT_SETUP.md](docs/ACCOUNT_SETUP.md) 참고.
+앱의 **계정·앱** 탭에서 추가합니다. 처음이면 **연결 도우미**(현황 탭 또는 계정 추가 칸의 버튼)를 따라 하세요. 필요한 페이지를 바로 열어 주고, 복사·파일 선택·연결 확인까지 앱 안에서 한 단계씩 안내해요. 같은 내용을 글로 보려면 [docs/ACCOUNT_SETUP.md](docs/ACCOUNT_SETUP.md).
 
 | 스토어 | 필요한 것 | 알 수 있는 것 |
 |---|---|---|

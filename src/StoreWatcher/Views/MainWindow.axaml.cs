@@ -58,8 +58,12 @@ public partial class MainWindow : Window
 
     // ═════════════ 공통 UI 헬퍼 ═════════════
 
-    private static TextBlock Text(string s, double size = 12, IBrush? color = null, FontWeight weight = FontWeight.Normal) =>
-        new() { Text = s, FontSize = size, Foreground = color, FontWeight = weight, TextWrapping = TextWrapping.Wrap };
+    private static TextBlock Text(string s, double size = 12, IBrush? color = null, FontWeight weight = FontWeight.Normal)
+    {
+        var t = new TextBlock { Text = s, FontSize = size, FontWeight = weight, TextWrapping = TextWrapping.Wrap };
+        if (color != null) t.Foreground = color; // null 을 직접 넣으면 글자가 안 보여서, 색이 있을 때만 지정
+        return t;
+    }
 
     private static Button SmallButton(string label, Action onClick)
     {
@@ -93,7 +97,15 @@ public partial class MainWindow : Window
         var targets = Cfg.Targets.Where(t => t.Enabled).ToList();
         if (targets.Count == 0)
         {
-            StatusList.Children.Add(Text("감시할 앱이 없어요. '계정·앱' 탭에서 계정을 연결하거나 앱을 추가하세요.", 13));
+            StatusList.Children.Add(Text("감시할 앱이 없어요. 연결 도우미로 개발자 계정을 연결하거나, '계정·앱' 탭에서 공개 스토어 앱을 추가하세요.", 13));
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new(0, 8, 0, 0) };
+            var g = new Button { Content = "Google Play 연결 도우미", Classes = { "accent" } };
+            g.Click += OnGoogleGuideClick;
+            var ap = new Button { Content = "App Store 연결 도우미", Classes = { "accent" } };
+            ap.Click += OnAppleGuideClick;
+            buttons.Children.Add(g);
+            buttons.Children.Add(ap);
+            StatusList.Children.Add(buttons);
             return;
         }
 
@@ -388,7 +400,20 @@ public partial class MainWindow : Window
             AccountList.Children.Add(Card(row));
         }
         if (Cfg.Accounts.Count == 0)
-            AccountList.Children.Add(Text("연결된 계정이 없어요. 아래에서 추가하세요. (계정 없이 공개 스토어 감시도 가능)", color: Brushes.Gray));
+        {
+            var guide = new StackPanel { Spacing = 8 };
+            guide.Children.Add(Text("연결된 계정이 없어요. 처음이면 연결 도우미를 따라 해 보세요. 필요한 페이지를 바로 열어 주고, 한 단계씩 안내해요.", 12));
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var g = new Button { Content = "Google Play 연결 도우미", Classes = { "accent" } };
+            g.Click += OnGoogleGuideClick;
+            var ap = new Button { Content = "App Store 연결 도우미", Classes = { "accent" } };
+            ap.Click += OnAppleGuideClick;
+            buttons.Children.Add(g);
+            buttons.Children.Add(ap);
+            guide.Children.Add(buttons);
+            guide.Children.Add(Text("계정 없이 공개 스토어 정보만 감시하려면 아래 '계정 없이 공개 스토어로 감시할 앱 추가'를 쓰세요.", 11, Brushes.Gray));
+            AccountList.Children.Add(Card(guide));
+        }
 
         TargetList.Children.Clear();
         foreach (var t in Cfg.Targets.OrderBy(t => t.Name).ThenBy(t => t.Platform))
@@ -413,7 +438,7 @@ public partial class MainWindow : Window
 
     private async Task SyncAccountAsync(Account a)
     {
-        AccountMsg.Foreground = null;
+        AccountMsg.ClearValue(TextBlock.ForegroundProperty);
         AccountMsg.Text = $"'{a.DisplayName}' 앱 목록 불러오는 중…";
         try
         {
@@ -449,6 +474,10 @@ public partial class MainWindow : Window
 
     private async void OnPickAppleKeyClick(object? s, RoutedEventArgs e) =>
         _appleKeyP8 = await PickFileAsync("App Store Connect API 키 (.p8)", new[] { "*.p8" }, AKeyPath) ?? _appleKeyP8;
+
+    private void OnGoogleGuideClick(object? s, RoutedEventArgs e) => A.ShowSetupGuide(Platform.GooglePlay, this);
+
+    private void OnAppleGuideClick(object? s, RoutedEventArgs e) => A.ShowSetupGuide(Platform.AppStore, this);
 
     private async void OnAddGoogleClick(object? s, RoutedEventArgs e)
     {
@@ -505,25 +534,18 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>키 저장 → 앱 목록 조회로 연결 확인 → 실패하면 되돌림</summary>
     private async Task AddAccountAsync(Account account, string secret)
     {
-        AccountMsg.Foreground = null;
+        AccountMsg.ClearValue(TextBlock.ForegroundProperty);
         AccountMsg.Text = "연결 확인 중…";
-        SecretStore.Set(account.Id, secret);
-        Cfg.Accounts.Add(account);
         try
         {
-            var added = await Task.Run(() => Watcher.SyncAccountAsync(Cfg, account));
-            A.SaveConfig();
+            var added = await A.AddAccountAsync(account, secret);
             AccountMsg.Text = $"'{account.DisplayName}' 연결됨 · 앱 {added}개 추가";
-            await A.CheckNowAsync(); // 기준값 저장
         }
-        catch
+        catch (Exception ex) when (SetupHelp.Explain(account.Platform, ex) is { } hint)
         {
-            Cfg.Accounts.Remove(account);
-            SecretStore.Delete(account.Id);
-            throw;
+            throw new Exception($"{hint}\n(원래 오류: {ex.Message})", ex);
         }
     }
 

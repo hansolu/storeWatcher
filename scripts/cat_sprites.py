@@ -4,10 +4,12 @@
 그림은 아래 문자 격자로 정의한다. 얼굴·몸은 왼쪽 절반만 그리고 좌우 대칭으로 펼친 뒤,
 꼬리처럼 대칭이 아닌 부분을 덧그린다.
 
-    python3 scripts/cat_sprites.py            # src/StoreWatcher/Assets/Cat/*.png 생성
-    python3 scripts/cat_sprites.py --preview out.png   # 모든 프레임을 한 장으로 미리보기
+    python3 scripts/cat_sprites.py            # src/StoreWatcher/Assets/Cat/<스킨>/*.png 생성 (스킨마다)
+    python3 scripts/cat_sprites.py --preview out.png   # 모든 스킨·프레임을 한 장으로 미리보기
 
-디자이너 그림으로 바꾸려면 같은 이름의 PNG(배경 투명)로 Assets/Cat/ 파일만 교체하면 된다.
+스킨은 같은 그림에 털 색(팔레트)만 바꾼 것이다. 새 스킨은 SKINS 에 추가하고,
+앱의 CatSkins.BuiltIn 목록에도 같은 id 로 넣는다.
+디자이너 그림은 앱에서 '내 그림 폴더'로 바로 쓸 수 있다 (같은 이름의 PNG, 배경 투명).
 """
 import os
 import struct
@@ -27,6 +29,22 @@ PALETTE = {
     "H": (255, 255, 255),   # 눈 반짝임
     "C": (252, 190, 196),   # 볼터치
     "M": (232, 110, 130),   # 벌린 입
+}
+
+BASE_PALETTE = dict(PALETTE)
+
+# 스킨: 기본 팔레트(치즈)에서 바꿀 색만 (id → 이름, 바꿀 색)
+SKINS = {
+    "cheese": ("치즈", {}, "cat"),
+    "mackerel": ("고등어", {"O": (168, 172, 180), "D": (98, 104, 116)}, "cat"),
+    "russian": ("러시안블루", {"O": (136, 148, 170), "D": (118, 130, 152), "E": (70, 150, 96)}, "cat"),
+    "tuxedo": ("턱시도", {"K": (24, 22, 28), "O": (66, 64, 74), "D": (50, 48, 58), "E": (236, 196, 70),
+                          "P": (236, 140, 160)}, "cat"),
+    "white": ("흰둥이", {"O": (252, 249, 244), "D": (226, 222, 214), "W": (255, 255, 255), "E": (70, 120, 190)}, "cat"),
+    "retriever": ("리트리버", {"K": (96, 62, 38), "O": (232, 180, 100), "D": (196, 132, 62),
+                               "W": (250, 230, 188), "E": (50, 34, 28)}, "retriever"),
+    "corgi": ("웰시코기", {"K": (90, 56, 36), "O": (236, 150, 74), "D": (206, 116, 52),
+                          "W": (255, 249, 238), "P": (246, 178, 168), "E": (50, 34, 28)}, "corgi"),
 }
 
 # 왼쪽 절반 14칸 (오른쪽은 거울 대칭)
@@ -105,10 +123,10 @@ FACES = {
     },
 }
 
-# 대칭으로 그릴 수 없는 점: 두 눈 모두 왼쪽 위에 반짝임 (대칭 좌표 기준 x, y)
+# 눈 반짝임: 두 눈 모두 바깥쪽 위 (좌우 대칭, 대칭 좌표 기준 x, y)
 EYE_SHINE = {
-    "normal": [(7, 8), (19, 8)],
-    "alert": [(7, 8), (19, 8)],
+    "normal": [(7, 8), (20, 8)],
+    "alert": [(7, 8), (20, 8)],
 }
 
 # 꼬리 (캔버스 좌표 x, y 목록) – 두 가지 자세
@@ -132,9 +150,78 @@ TAIL_B = {
 
 HEAD_ROWS = 14  # 0~13행이 머리
 
+# ── 강아지 머리 (왼쪽 절반 0~13행). 눈은 고양이와 같은 자리(7~8칸, 8~10행), 코는 가운데 ──
+RETRIEVER_HEAD = [
+    "..............",  # 0
+    "..............",  # 1
+    "........KKKKKK",  # 2  좁은 정수리
+    "....KKKKOOOOOO",  # 3  귀가 머리 위 모서리에 붙음
+    "..KKDDDKOOOOOO",  # 4
+    ".KDDDDKOOOOOOO",  # 5
+    "KDDDDKOOOOOOOO",  # 6  아래로 갈수록 얼굴이 넓어짐, 귀는 얼굴 옆으로 길게
+    "KDDDKOOOOOOOOO",  # 7
+    "KDDDKOOEEOOOOO",  # 8  눈
+    "KDDDKOOEEOOOOO",  # 9
+    "KDDDKOOEEOOOKK",  # 10 코
+    ".KDKKCOOOOWWWK",  # 11 귀 끝·주둥이·입
+    "..K.KOOOOOWKWW",  # 12
+    "....KKOOOOWWWW",  # 13
+]
+CORGI_HEAD = [
+    "..K...........",  # 0  큰 귀 (넓고 쫑긋)
+    ".KOK..........",  # 1
+    ".KPOK.........",  # 2
+    ".KPPOK........",  # 3
+    ".KPPPOKKKKKKKK",  # 4  정수리
+    ".KPPPOOOOOOOWW",  # 5  이마 흰 줄
+    ".KOOOOOOOOOOWW",  # 6
+    ".KOOOOOOOOOOWW",  # 7
+    ".KOOOOOEEOOOWW",  # 8  눈
+    ".KOOOOOEEOOOWW",  # 9
+    ".KOOOOOEEOOWKK",  # 10 코
+    ".KOCCOOOWWWWWK",  # 11 흰 주둥이·입
+    ".KOOOOWWWWWKWW",  # 12
+    "..KOOWWWWWWWWW",  # 13
+]
+# 코기 꼬리: 짧은 꼬리를 살랑
+NUB_A = {"K": [(25, 15), (26, 15), (27, 16), (27, 17), (26, 18), (25, 18)],
+         "O": [(25, 16), (26, 16), (25, 17), (26, 17)]}
+NUB_B = {"K": [(25, 14), (26, 14), (27, 14), (28, 15), (28, 16), (27, 17), (25, 17), (26, 17)],
+         "O": [(25, 15), (26, 15), (27, 15), (25, 16), (26, 16), (27, 16)]}
 
-def frame(face="normal", tail=TAIL_A, dy=0, head_dy=0):
-    rows = mirror(with_rows(BASE_LEFT, FACES[face]))
+SPECIES = {
+    # 머리, 꼬리 2개, 몸 줄무늬 유지 여부
+    "cat": (BASE_LEFT[:HEAD_ROWS], (TAIL_A, TAIL_B), True),
+    "retriever": (RETRIEVER_HEAD, (TAIL_A, TAIL_B), False),
+    "corgi": (CORGI_HEAD, (NUB_A, NUB_B), False),
+}
+species = "cat"
+
+
+def apply_face(rows, face):
+    """표정 = 눈 자리(5~10칸, 7~10행)와 벌린 입(12행 12~13칸)만 바꿈 → 동물마다 코·무늬는 그대로"""
+    rows = list(rows)
+    for y, src in FACES[face].items():
+        r = list(rows[y])
+        if 7 <= y <= 10:
+            for x in range(5, 11):
+                if r[x] in "OE":
+                    r[x] = "E" if src[x] in "EH" else "O"
+        if y == 12:
+            for x in (12, 13):
+                if src[x] == "M":
+                    r[x] = "M"
+        rows[y] = "".join(r)
+    return rows
+
+
+def frame(face="normal", tail=0, dy=0, head_dy=0):
+    head, tails, stripes = SPECIES[species]
+    body = BASE_LEFT[HEAD_ROWS:]
+    if not stripes:
+        body = [r.replace("D", "O") for r in body]
+    tail = tails[tail]
+    rows = mirror(apply_face(head + body, face))
     for x, y in EYE_SHINE.get(face, []):
         rows[y] = rows[y][:x] + "H" + rows[y][x + 1:]
     grid = [["."] * CANVAS_W for _ in range(CANVAS_H)]
@@ -154,17 +241,21 @@ def frame(face="normal", tail=TAIL_A, dy=0, head_dy=0):
     return grid
 
 
-FRAMES = {
-    "idle_0": frame("normal", TAIL_A),
-    "idle_1": frame("normal", TAIL_B),
-    "blink": frame("blink", TAIL_A),
-    "sleep_0": frame("sleep", TAIL_A),
-    "sleep_1": frame("sleep", TAIL_A, head_dy=1),
-    "alert_0": frame("alert", TAIL_B),
-    "alert_1": frame("alert", TAIL_B, dy=-2),
-    "happy_0": frame("happy", TAIL_A),
-    "happy_1": frame("happy", TAIL_B),
-}
+def build_frames():
+    return {
+        "idle_0": frame("normal", 0),
+        "idle_1": frame("normal", 1),
+        "blink": frame("blink", 0),
+        "sleep_0": frame("sleep", 0),
+        "sleep_1": frame("sleep", 0, head_dy=1),
+        "alert_0": frame("alert", 1),
+        "alert_1": frame("alert", 1, dy=-2),
+        "happy_0": frame("happy", 0),
+        "happy_1": frame("happy", 1),
+    }
+
+
+FRAMES = build_frames()
 
 
 def to_rgba(grid, scale):
@@ -196,33 +287,49 @@ def write_png(path, width, height, rows):
         f.write(png)
 
 
+def use_skin(skin_id):
+    """PALETTE 를 기본값으로 되돌린 뒤 스킨 색을 덮어쓰고, 동물(머리 모양)을 바꿔 FRAMES 를 다시 만듦"""
+    global species, FRAMES
+    PALETTE.clear()
+    PALETTE.update(BASE_PALETTE)
+    PALETTE.update(SKINS[skin_id][1])
+    species = SKINS[skin_id][2]
+    FRAMES = build_frames()
+
+
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if len(sys.argv) >= 3 and sys.argv[1] == "--preview":
-        # 미리보기: 프레임을 가로로 나열, 회색 바탕
+        # 미리보기: 스킨마다 한 줄, 프레임을 가로로 나열, 회색 바탕
         names = list(FRAMES)
-        s = 6
+        s = 4
         gap = 2
         w = (CANVAS_W + gap) * len(names)
-        sheet = [["bg"] * w for _ in range(CANVAS_H)]
-        for i, n in enumerate(names):
-            g = FRAMES[n]
-            for y in range(CANVAS_H):
-                for x in range(CANVAS_W):
-                    if g[y][x] != ".":
-                        sheet[y][i * (CANVAS_W + gap) + x] = g[y][x]
-        PALETTE["bg"] = (205, 215, 225)
-        _, _, rows = to_rgba(sheet, s)
-        write_png(sys.argv[2], w * s, CANVAS_H * s, rows)
+        all_rows = []
+        for skin_id in SKINS:
+            use_skin(skin_id)
+            sheet = [["bg"] * w for _ in range(CANVAS_H + gap)]
+            for i, n in enumerate(names):
+                g = FRAMES[n]
+                for y in range(CANVAS_H):
+                    for x in range(CANVAS_W):
+                        if g[y][x] != ".":
+                            sheet[y][i * (CANVAS_W + gap) + x] = g[y][x]
+            PALETTE["bg"] = (205, 215, 225)
+            _, _, rows = to_rgba(sheet, s)
+            all_rows.extend(rows)
+        write_png(sys.argv[2], w * s, len(all_rows), all_rows)
         print("preview:", sys.argv[2])
         return
 
-    out = os.path.join(root, "src", "StoreWatcher", "Assets", "Cat")
-    os.makedirs(out, exist_ok=True)
-    for name, g in FRAMES.items():
-        w, h, rows = to_rgba(g, SCALE)
-        write_png(os.path.join(out, f"{name}.png"), w, h, rows)
-    print(f"{len(FRAMES)}개 프레임 → {out} ({CANVAS_W * SCALE}x{CANVAS_H * SCALE})")
+    for skin_id, (label, _, _) in SKINS.items():
+        use_skin(skin_id)
+        out = os.path.join(root, "src", "StoreWatcher", "Assets", "Cat", skin_id)
+        os.makedirs(out, exist_ok=True)
+        for name, g in FRAMES.items():
+            w, h, rows = to_rgba(g, SCALE)
+            write_png(os.path.join(out, f"{name}.png"), w, h, rows)
+        print(f"{label}({skin_id}): {len(FRAMES)}개 프레임 → {out}")
 
 
 if __name__ == "__main__":

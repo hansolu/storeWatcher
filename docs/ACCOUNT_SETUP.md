@@ -14,8 +14,9 @@ StoreWatcher는 **읽기 권한만** 사용합니다. 키는 내 PC(키체인/DP
 4. 만든 서비스 계정 → **키 → 키 추가 → 새 키 만들기 → JSON** → 파일이 다운로드됩니다.
 5. [Play Console](https://play.google.com/console) → **사용자 및 권한 → 새 사용자 초대**
    - 이메일: 서비스 계정 이메일 (`…@….iam.gserviceaccount.com`)
-   - 권한: **앱 정보 보기(읽기 전용)** 를 포함해 감시할 앱에 권한 부여
-   - 릴리스 조회에서 권한 오류(403)가 나면 **출시 관리** 관련 권한을 추가해 보세요.
+   - 권한: 감시할 앱에 **앱 정보 보기 및 일괄 보고서 다운로드(읽기 전용)** 부여
+   - Play Console에는 출시 전용 '보기' 권한이 따로 없어요. 출시 상태 조회에서 권한 오류(403)가 나면
+     **출시 → 앱을 테스트 트랙으로 출시** 권한을 추가하세요. (StoreWatcher는 읽기만 해요)
 6. StoreWatcher → **계정·앱 → Google Play 계정 추가** → JSON 파일 선택
    - 감시할 트랙: 기본 `production`. 테스트 트랙도 보려면 `production,beta,alpha,internal` 처럼 입력
 

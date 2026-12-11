@@ -20,6 +20,9 @@ public partial class App : Application
     public List<StoreEvent> CatNews { get; } = new();
     public bool IsChecking { get; private set; }
     public string? LastError { get; private set; }
+    /// <summary>팀 설정을 막 가져왔을 때 창 위에 한 번 보여줄 안내</summary>
+    public string? TeamImportMessage { get; set; }
+    public bool TeamImportFailed { get; private set; }
 
     /// <summary>상태가 바뀌면 창 갱신</summary>
     public event Action? Changed;
@@ -62,6 +65,19 @@ public partial class App : Application
         var firstRun = !File.Exists(Storage.ConfigPath);
         if (firstRun) Storage.Save(Config);
 
+        // 팀용 zip 으로 받았으면 같이 들어 있는 팀 설정(계정·앱)을 처음 한 번 가져옴
+        TeamConfig.MergeResult? teamImport = null;
+        try
+        {
+            teamImport = TeamConfig.ImportBundledOnce(Config, SecretStore.Set);
+            if (teamImport != null) Storage.Save(Config);
+        }
+        catch (Exception e)
+        {
+            TeamImportFailed = true;
+            TeamImportMessage = $"팀 설정을 가져오지 못했어요: {e.Message}";
+        }
+
         SetupTray();
 
         // 켜둔 채 날짜가 바뀌거나(잠자기 후 등) 주기가 되면 자동 확인
@@ -76,7 +92,12 @@ public partial class App : Application
 
         // 평소엔 화면에 고양이만. 처음 실행이면 계정 연결을 위해 설정 창도 연다.
         ShowCat();
-        if (firstRun) ShowWindow();
+        if (teamImport != null)
+            TeamImportMessage = $"팀 설정을 가져왔어요 · 계정 {teamImport.AccountsAdded + teamImport.AccountsUpdated}개, 앱 {teamImport.TargetsAdded}개(처음엔 모두 꺼짐). 맡은 앱은 계정·앱 탭의 '감시할 앱 고르기'에서 켜세요.";
+        if (firstRun || TeamImportMessage != null) ShowWindow();
+        if (teamImport is { TargetsAdded: > 0 })
+            ShowAppPicker(null, _window,
+                $"팀 설정으로 앱 {teamImport.TargetsAdded}개를 받았어요. 처음엔 모두 꺼져 있어요. 본인이 맡은 앱을 검색해서 체크하고 저장하세요.");
         if (Program.CatDemo)
         {
             CatNews.Add(new StoreEvent { Kind = EventKind.Updated, Platform = Platform.GooglePlay, AppName = "내 게임", Version = "1.2.3", PreviousVersion = "1.2.2", Memo = "신규 스테이지 추가" });
@@ -187,6 +208,28 @@ public partial class App : Application
             SecretStore.Delete(account.Id);
             throw;
         }
+    }
+
+    /// <summary>고양이 스킨 바꾸기 (CatSkins.BuiltIn id 또는 "custom")</summary>
+    public void SetCatSkin(string id)
+    {
+        Config.CatSkin = id;
+        SaveConfig();
+        _cat?.ReloadSkin();
+    }
+
+    /// <summary>설정 창을 '설정' 탭으로 열기</summary>
+    public void ShowSettings()
+    {
+        ShowWindow();
+        _window?.ShowSettingsTab();
+    }
+
+    /// <summary>감시할 앱 고르기 창 (accountId 가 null 이면 전체 앱)</summary>
+    public void ShowAppPicker(string? accountId, Window? owner, string? intro = null)
+    {
+        var w = new AppPickerWindow(accountId, intro);
+        if (owner != null) w.Show(owner); else w.Show();
     }
 
     /// <summary>계정 연결 도우미 열기</summary>

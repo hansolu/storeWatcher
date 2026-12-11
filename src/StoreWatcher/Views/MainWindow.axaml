@@ -14,6 +14,7 @@
                 <TextBlock Text="StoreWatcher" FontSize="20" FontWeight="SemiBold" />
                 <TextBlock x:Name="LastCheckedText" Classes="hint" FontSize="12" />
                 <TextBlock x:Name="ErrorText" Foreground="OrangeRed" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
+                <TextBlock x:Name="TeamText" Foreground="SeaGreen" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
             </StackPanel>
             <Button x:Name="CheckButton" Grid.Column="1" Content="지금 확인" Classes="accent"
                     VerticalAlignment="Center" Click="OnCheckClick" />
@@ -25,6 +26,13 @@
             <TabItem Header="현황">
                 <ScrollViewer>
                     <StackPanel Spacing="8">
+                        <StackPanel x:Name="SortRow" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                            <TextBlock Text="정렬" FontSize="12" VerticalAlignment="Center" Opacity="0.7" />
+                            <ComboBox x:Name="SortBox" FontSize="12" MinWidth="140">
+                                <ComboBoxItem Content="최근 업데이트순" />
+                                <ComboBoxItem Content="이름순" />
+                            </ComboBox>
+                        </StackPanel>
                         <StackPanel x:Name="StatusList" Spacing="8" />
                         <TextBlock Classes="h2" Text="최근 알림" />
                         <StackPanel x:Name="HistoryList" Spacing="6" />
@@ -146,7 +154,7 @@
             </TabItem>
 
             <!-- ── 설정 ── -->
-            <TabItem Header="설정">
+            <TabItem x:Name="SettingsTab" Header="설정">
                 <ScrollViewer>
                     <StackPanel Spacing="8">
                         <CheckBox x:Name="SLogin" Content="로그인 시 자동 실행" />
@@ -171,6 +179,20 @@
                             <Button Content="설정 폴더 열기" Click="OnOpenFolderClick" />
                         </StackPanel>
                         <TextBlock x:Name="SettingsMsg" FontSize="12" TextWrapping="Wrap" />
+                        <TextBlock Classes="h2" Text="화면 캐릭터" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <ComboBox x:Name="SkinBox" MinWidth="140" />
+                            <Button Content="내 그림 폴더 선택…" Click="OnPickSkinFolderClick" />
+                        </StackPanel>
+                        <TextBlock Classes="hint"
+                                   Text="내 그림: 배경이 투명한 PNG를 한 폴더에 넣고 고르세요. 꼭 필요한 건 idle_0.png(평소) 하나예요. 나머지는 있으면 써요: idle_1(꼬리), blink(깜빡), sleep_0·sleep_1(잠), alert_0·alert_1(소식 있음, 깡충), happy_0·happy_1(말풍선 볼 때). 없으면 비슷한 그림으로 대신해요. 가로:세로 약 3:2(예: 136x96, 408x288)가 잘 맞아요. 화면의 캐릭터를 우클릭해서 '캐릭터 바꾸기'로도 바꿀 수 있어요." />
+                        <TextBlock x:Name="SkinMsg" FontSize="12" TextWrapping="Wrap" />
+
+                        <TextBlock Classes="h2" Text="팀에 나눠 주기" />
+                        <TextBlock Classes="hint"
+                                   Text="지금 연결된 계정(키 포함)·계정의 모든 앱·보고 양식을 파일 하나로 저장해요. 내 체크 상태는 들어가지 않고, 팀원에게는 모두 꺼진 채로 들어가서 각자 맡은 앱을 켜요. 이 파일을 팀용 zip에 넣으면 팀원은 풀어서 실행만 하면 바로 써요. Slack 주소와 메시지 예약은 들어가지 않아요. 파일에 키가 그대로 들어 있으니 팀 밖으로 공유하지 마세요." />
+                        <Button Content="팀 설정 파일 내보내기" Click="OnExportTeamClick" />
+                        <TextBlock x:Name="TeamMsg" FontSize="12" TextWrapping="Wrap" />
                         <TextBlock x:Name="VersionText" Classes="hint" Margin="0,12,0,0" />
                     </StackPanel>
                 </ScrollViewer>

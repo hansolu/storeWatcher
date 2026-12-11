@@ -2,6 +2,8 @@ namespace StoreWatcher;
 
 public enum Platform { GooglePlay, AppStore }
 
+public enum StatusSortMode { Recent, Name }
+
 /// <summary>개발자 계정 연결 정보. 키(비밀)는 SecretStore 에 따로 저장.</summary>
 public sealed class Account
 {
@@ -105,6 +107,14 @@ public sealed class AppConfig
     /// <summary>화면 고양이 위치 (고양이 발밑 가운데, 화면 좌표). 없으면 주 화면 오른쪽 아래.</summary>
     public int? CatX { get; set; }
     public int? CatY { get; set; }
+    /// <summary>고양이 스킨 id (CatSkins.BuiltIn 또는 "custom")</summary>
+    public string CatSkin { get; set; } = "cheese";
+    /// <summary>스킨이 "custom" 일 때 쓸 내 그림 폴더 (idle_0.png 등)</summary>
+    public string? CatSkinFolder { get; set; }
+    /// <summary>현황 탭 앱 정렬 (기본: 최근 업데이트순)</summary>
+    public StatusSortMode StatusSort { get; set; } = StatusSortMode.Recent;
+    /// <summary>이미 가져온 팀 설정 파일(해시). 같은 파일은 다시 가져오지 않음</summary>
+    public string? ImportedTeamFile { get; set; }
 
     public List<Account> Accounts { get; set; } = new();
     public List<WatchTarget> Targets { get; set; } = new();

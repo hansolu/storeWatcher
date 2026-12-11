@@ -42,6 +42,7 @@ public class SetupGuideWindow : Window
     private bool _testFlight = true;
     private string _name = "";
     private bool _connecting, _connected;
+    private string? _connectedAccountId;
     private string? _resultText;
     private IBrush? _resultColor;
 
@@ -154,7 +155,8 @@ public class SetupGuideWindow : Window
             Numbered(1, "왼쪽 메뉴 '사용자 및 권한' → '새 사용자 초대'"),
             Numbered(2, "이메일 주소에 위 이메일을 붙여넣기"),
             Numbered(3, "'앱 권한' 탭 → '앱 추가'로 감시할 앱 선택 (모든 앱이면 '계정 권한' 탭)"),
-            Numbered(4, "'앱 정보 보기(읽기 전용)'과 '출시 관리' 아래의 보기 권한을 체크 → '사용자 초대'"),
+            Numbered(4, "'앱 정보 보기 및 일괄 보고서 다운로드(읽기 전용)'만 체크 → '사용자 초대'"),
+            Note("Play Console에는 '출시 보기' 같은 읽기 전용 출시 권한이 따로 없어요. 먼저 위 읽기 전용 권한만으로 연결해 보고, 나중에 출시 상태 확인에서 권한 오류(403)가 나면 그때 '출시' 항목의 '앱을 테스트 트랙으로 출시' 권한을 추가하세요. StoreWatcher는 그 권한이 있어도 읽기만 해요."),
             Note("서비스 계정은 초대 수락 절차가 없어요. 초대하면 바로 추가돼요. 다만 권한이 실제로 반영되기까지 몇 분~최대 하루 걸릴 수 있어요."),
             H("'사용자 및 권한' 메뉴가 없거나 막혀 있다면"),
             P("계정 소유자나 관리자에게 아래 문구를 보내 초대를 부탁하세요. 초대가 끝나면 다음 단계로 가면 돼요."),
@@ -232,7 +234,9 @@ public class SetupGuideWindow : Window
         new("API 키 페이지 열기", () => Panel(
             LinkButton("App Store Connect API 페이지 열기", SetupHelp.AscApiKeys),
             P("열리지 않으면: App Store Connect → 사용자 및 액세스 → 위쪽 '통합' 탭 → 왼쪽 'App Store Connect API'", small: true),
-            Note("처음 쓰는 팀이면 'API 액세스 요청' 버튼이 보여요. 계정 소유자만 누를 수 있고, 약관 동의 후 바로 쓸 수 있어요."))),
+            Note("처음 쓰는 팀이면 'API 액세스 요청' 버튼이 보여요. 계정 소유자만 누를 수 있고, 약관 동의 후 바로 쓸 수 있어요."),
+            H("왼쪽에 '공유 암호'만 있고 'App Store Connect API'가 없다면"),
+            P("관리자(Admin)나 계정 소유자가 아니라서 메뉴가 숨겨진 거예요. 1단계의 부탁 문구를 관리자에게 보내 키를 받아 오세요. 받은 .p8 파일, Issuer ID, Key ID를 4~5단계에 넣으면 돼요."))),
 
         new("API 키 만들기", () => Panel(
             Numbered(1, "'팀 키' 탭에서 '+' 또는 'API 키 생성' 클릭"),
@@ -354,6 +358,7 @@ public class SetupGuideWindow : Window
             {
                 var added = await App.Instance.AddAccountAsync(ready.Account, ready.Secret);
                 _connected = true;
+                _connectedAccountId = ready.Account.Id;
                 var total = App.Instance.Config.Targets.Count(t => t.AccountId == ready.Account.Id);
                 SetResult(total > 0
                         ? $"연결됐어요! 앱 {total}개를 감시해요{(added < total ? $" (새로 추가 {added}개)" : "")}. 이 창을 닫으면 끝이에요. 고양이가 변경을 알려줄 거예요."
@@ -379,6 +384,13 @@ public class SetupGuideWindow : Window
                 Classes = { "card" },
                 Child = ResultText(),
             });
+        if (_connectedAccountId != null && App.Instance.Config.Targets.Any(t => t.AccountId == _connectedAccountId))
+        {
+            var pick = new Button { Content = "감시할 앱 고르기", Classes = { "accent" }, HorizontalAlignment = HorizontalAlignment.Left };
+            pick.Click += (_, _) => App.Instance.ShowAppPicker(_connectedAccountId, this);
+            panel.Children.Add(P("원하지 않는 앱이 있으면 체크를 끄세요. 나중에 계정·앱 탭에서도 바꿀 수 있어요.", small: true));
+            panel.Children.Add(pick);
+        }
         return panel;
     }
 

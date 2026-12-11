@@ -49,6 +49,7 @@
                 <ContextMenu>
                     <MenuItem Header="지금 확인" Click="OnMenuCheck" />
                     <MenuItem Header="설정 열기" Click="OnMenuSettings" />
+                    <MenuItem x:Name="SkinMenu" Header="캐릭터 바꾸기" />
                     <Separator />
                     <MenuItem Header="종료" Click="OnMenuQuit" />
                 </ContextMenu>

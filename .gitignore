@@ -9,3 +9,7 @@ TestResults/
 # 계정 키를 실수로 커밋하지 않도록
 *.p8
 *service-account*.json
+# 팀 설정 파일 (계정 키 포함)
+*.storewatcher
+# 파이썬 캐시
+__pycache__/

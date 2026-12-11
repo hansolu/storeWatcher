@@ -71,13 +71,27 @@ public sealed class GooglePlayApi
         return _token!;
     }
 
+    /// <summary>한도를 넘으면 이 시각까지는 요청하지 않음 (계속 두드려서 한도를 더 쓰지 않게)</summary>
+    private DateTime _quotaUntil;
+    /// <summary>앱이 많아도 한꺼번에 몰아 보내지 않게</summary>
+    private readonly SemaphoreSlim _concurrency = new(4, 4);
+    public static readonly TimeSpan QuotaBackoff = TimeSpan.FromMinutes(30);
+
     private async Task<JsonDocument> GetAsync(string url, string what, CancellationToken ct)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await TokenAsync(ct));
-        using var resp = await Http.Client.SendAsync(req, ct);
-        await Http.EnsureOkAsync(resp, what, ct);
-        return JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        if (DateTime.UtcNow < _quotaUntil) throw new QuotaExceededException(what, System.Net.HttpStatusCode.TooManyRequests);
+        await _concurrency.WaitAsync(ct);
+        try
+        {
+            if (DateTime.UtcNow < _quotaUntil) throw new QuotaExceededException(what, System.Net.HttpStatusCode.TooManyRequests);
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await TokenAsync(ct));
+            using var resp = await Http.Client.SendAsync(req, ct);
+            try { await Http.EnsureOkAsync(resp, what, ct); }
+            catch (QuotaExceededException) { _quotaUntil = DateTime.UtcNow + QuotaBackoff; throw; }
+            return JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        }
+        finally { _concurrency.Release(); }
     }
 
     /// <summary>이 서비스 계정이 접근 가능한 앱 목록 (packageName, displayName)</summary>

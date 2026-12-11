@@ -28,11 +28,20 @@ public partial class CatWindow : Window
     private static App A => App.Instance;
 
     private readonly Dictionary<string, Bitmap> _frames = new();
+    private string _frame = "idle_0";
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly Random _rng = new();
 
     private int _tick;
     private int _nextBlink = 40;
+
+    // 걷기 (걷는 그림이 있는 캐릭터만): 집(_anchor)에서 잠깐 나갔다가 돌아옴
+    private bool _canWalk;
+    private double _walkOffset;   // 화면 px, 집 기준
+    private double _walkTarget;   // 이번에 갈 곳 (0 = 집으로 돌아가는 중)
+    private int _walkDir;         // -1 왼쪽, +1 오른쪽, 0 멈춤
+    private int _nextWalk = 300;
+    private const double WalkSpeed = 2; // 논리 px / 100ms
     private DateTime _lastTouch = DateTime.Now;
     private DateTime _bubbleOpenedAt;
 
@@ -50,9 +59,7 @@ public partial class CatWindow : Window
     {
         InitializeComponent();
 
-        foreach (var name in new[] { "idle_0", "idle_1", "blink", "sleep_0", "sleep_1", "alert_0", "alert_1", "happy_0", "happy_1" })
-            _frames[name] = new Bitmap(AssetLoader.Open(new Uri($"avares://StoreWatcher/Assets/Cat/{name}.png")));
-        CatImage.Source = _frames["idle_0"];
+        ReloadSkin();
 
         CatArea.PointerPressed += OnCatPressed;
         CatArea.PointerMoved += OnCatMoved;
@@ -132,7 +139,7 @@ public partial class CatWindow : Window
         // 꼬리는 고양이 머리 가운데(그림 왼쪽에서 60px)를 가리킴
         BubbleTail.Margin = _alignRight ? new Thickness(0, -2, CatWidth - HeadCenter - 9, 0) : new Thickness(HeadCenter - 9, -2, 0, 0);
 
-        var x = _alignRight ? _anchor.X + cat / 2 - w : _anchor.X - cat / 2;
+        var x = (_alignRight ? _anchor.X + cat / 2 - w : _anchor.X - cat / 2) + (int)_walkOffset;
         Position = new PixelPoint(x, _anchor.Y - h);
     }
 
@@ -143,6 +150,12 @@ public partial class CatWindow : Window
     private void OnCatPressed(object? sender, PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(CatArea).Properties.IsLeftButtonPressed) return;
+        if (_walkOffset != 0 || _walkDir != 0)
+        {
+            // 걷다가 잡히면 그 자리가 새 집
+            _anchor = new PixelPoint(_anchor.X + (int)_walkOffset, _anchor.Y);
+            StopWalk(goHome: false);
+        }
         _pressed = true;
         _dragging = false;
         _pressScreen = ScreenPoint(e);
@@ -176,6 +189,68 @@ public partial class CatWindow : Window
         }
         if (Bubble.IsVisible) CloseBubble();
         else OpenBubble();
+    }
+
+    // ═════════════ 스킨 ═════════════
+
+    /// <summary>말끝 울음소리 (고양이 "냥", 강아지 " 멍")</summary>
+    private string Sound => CatSkins.IsDog(CatSkins.Resolve(A.Config)) ? " 멍" : "냥";
+
+    /// <summary>설정의 스킨으로 그림을 다시 읽음 (내 그림 폴더에 없는 그림은 비슷한 그림으로)</summary>
+    public void ReloadSkin()
+    {
+        var skin = CatSkins.Resolve(A.Config);
+        var old = _frames.Values.ToList();
+        foreach (var name in CatSkins.Frames)
+        {
+            Bitmap? bmp = null;
+            if (skin == CatSkins.Custom && CatSkins.CustomFile(A.Config.CatSkinFolder!, name) is { } path)
+            {
+                try { bmp = new Bitmap(path); } catch { /* 깨진 그림 → 기본 */ }
+            }
+            bmp ??= new Bitmap(AssetLoader.Open(new Uri(
+                $"avares://StoreWatcher/Assets/Cat/{(skin == CatSkins.Custom ? CatSkins.Default : skin)}/{name}.png")));
+            _frames[name] = bmp;
+        }
+        // 걷기 그림 (모두 있을 때만 걸어 다님)
+        var folder = skin == CatSkins.Custom ? A.Config.CatSkinFolder! : null;
+        Uri WalkUri(string n) => new($"avares://StoreWatcher/Assets/Cat/{skin}/{n}.png");
+        _canWalk = folder != null
+            ? CatSkins.WalkFrames.All(n => File.Exists(Path.Combine(folder, n + ".png")))
+            : CatSkins.WalkFrames.All(n => AssetLoader.Exists(WalkUri(n)));
+        foreach (var n in CatSkins.WalkFrames) _frames.Remove(n);
+        if (_canWalk)
+            foreach (var n in CatSkins.WalkFrames)
+            {
+                try { _frames[n] = folder != null ? new Bitmap(Path.Combine(folder, n + ".png")) : new Bitmap(AssetLoader.Open(WalkUri(n))); }
+                catch { _canWalk = false; }
+            }
+        if (!_canWalk) StopWalk(goHome: true);
+        Marker.Margin = new Thickness(CatSkins.MarkerX(skin), 0, 0, 0);
+
+        // 픽셀아트는 선명하게, 내 그림(큰 그림을 줄여 보여줌)은 부드럽게
+        RenderOptions.SetBitmapInterpolationMode(CatImage,
+            skin == CatSkins.Custom ? BitmapInterpolationMode.HighQuality : BitmapInterpolationMode.None);
+        CatImage.Source = _frames[_frame];
+        foreach (var b in old) b.Dispose();
+        BuildSkinMenu(skin);
+    }
+
+    private void BuildSkinMenu(string current)
+    {
+        SkinMenu.Items.Clear();
+        void Add(string id)
+        {
+            var item = new MenuItem { Header = CatSkins.Label(id), ToggleType = MenuItemToggleType.Radio, IsChecked = id == current, GroupName = "skin" };
+            item.Click += (_, _) => A.SetCatSkin(id);
+            SkinMenu.Items.Add(item);
+        }
+        foreach (var (id, _) in CatSkins.BuiltIn) Add(id);
+        if (CatSkins.IsUsableFolder(A.Config.CatSkinFolder)) Add(CatSkins.Custom);
+        SkinMenu.Items.Add(new Separator());
+        var more = new MenuItem { Header = "내 그림으로 바꾸기…" };
+        more.Click += (_, _) => A.ShowSettings();
+        SkinMenu.Items.Add(more);
     }
 
     private void OnMenuCheck(object? sender, RoutedEventArgs e) => _ = A.CheckNowAsync();
@@ -234,11 +309,11 @@ public partial class CatWindow : Window
         else if (A.IsChecking)
         {
             Line("스토어 보고 오는 중이에요…", bold: true);
-            Line("잠깐만 기다려 주세요냥", dim: true);
+            Line($"잠깐만 기다려 주세요{Sound}", dim: true);
         }
         else
         {
-            string[] calm = ["새 소식은 없어요. 냥", "다 잘 올라가 있어요!", "조용한 하루예요~", "변한 건 없어요. 제가 지켜볼게요"];
+            string[] calm = [$"새 소식은 없어요. {Sound.Trim()}", "다 잘 올라가 있어요!", "조용한 하루예요~", "변한 건 없어요. 제가 지켜볼게요"];
             Line(calm[_rng.Next(calm.Length)], bold: true);
             Line(A.State.LastCheckedLocal is { } t ? $"마지막 확인 {t:MM/dd HH:mm}" : "아직 확인 전이에요", dim: true);
             if (A.LastError != null) Line($"확인하다 문제가 있었어요: {A.LastError}", dim: true, color: "#C0392B");
@@ -269,6 +344,52 @@ public partial class CatWindow : Window
 
     // ═════════════ 애니메이션 (100ms 마다) ═════════════
 
+    /// <summary>걷는 중이면 이번 그림, 아니면 null. 가끔 집에서 나갔다가 돌아옴</summary>
+    private string? Walk()
+    {
+        if (!_canWalk || _pressed || A.IsChecking) return null;
+        if (_walkDir == 0)
+        {
+            if (_tick < _nextWalk) return null;
+            // 화면 가장자리 쪽으로는 안 감
+            var s = DesktopScaling;
+            var screen = Screens.ScreenFromPoint(_anchor) ?? Screens.Primary;
+            var dist = (60 + _rng.Next(100)) * s;
+            var dir = _rng.Next(2) == 0 ? -1 : 1;
+            if (screen != null)
+            {
+                var wa = screen.WorkingArea;
+                if (_anchor.X - dist - CatWidth * s < wa.X) dir = 1;
+                else if (_anchor.X + dist + CatWidth * s > wa.Right) dir = -1;
+            }
+            _walkDir = dir;
+            _walkTarget = dir * dist;
+        }
+
+        _walkOffset += _walkDir * WalkSpeed * DesktopScaling;
+        var arrived = _walkDir < 0 ? _walkOffset <= _walkTarget : _walkOffset >= _walkTarget;
+        if (arrived)
+        {
+            if (_walkTarget != 0) { _walkTarget = 0; _walkDir = -_walkDir; } // 돌아서 집으로
+            else { StopWalk(goHome: true); return null; }
+        }
+        // 그림은 왼쪽을 봄 → 오른쪽으로 갈 땐 뒤집기
+        CatImage.RenderTransform = _walkDir > 0 ? new ScaleTransform(-1, 1) : null;
+        Reposition();
+        return CatSkins.WalkFrames[_tick / 2 % 4];
+    }
+
+    private void StopWalk(bool goHome)
+    {
+        var moved = _walkOffset != 0;
+        _walkDir = 0;
+        _walkTarget = 0;
+        _walkOffset = 0;
+        _nextWalk = _tick + 450 + _rng.Next(900); // 45초 ~ 2분 15초 뒤 또
+        CatImage.RenderTransform = null;
+        if (goHome && moved) Reposition();
+    }
+
     private Mood CurrentMood()
     {
         if (Bubble.IsVisible) return Mood.Happy;
@@ -286,6 +407,7 @@ public partial class CatWindow : Window
             CloseBubble();
 
         var mood = CurrentMood();
+        if (mood != Mood.Idle && (_walkDir != 0 || _walkOffset != 0)) StopWalk(goHome: true);
         string frame;
         switch (mood)
         {
@@ -301,6 +423,7 @@ public partial class CatWindow : Window
                 frame = _tick / 5 % 2 == 0 ? "happy_0" : "happy_1";
                 break;
             default:
+                if (Walk() is { } walkFrame) { frame = walkFrame; break; }
                 // 꼬리 살랑 + 가끔 눈 깜빡
                 frame = _tick % 20 < 14 ? "idle_0" : "idle_1";
                 if (_tick >= _nextBlink)
@@ -310,6 +433,7 @@ public partial class CatWindow : Window
                 }
                 break;
         }
+        _frame = frame;
         CatImage.Source = _frames[frame];
 
         // 머리 위 표시: 소식(!) / 확인 중(…)

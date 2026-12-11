@@ -21,6 +21,15 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
+        SortBox.SelectedIndex = Cfg.StatusSort == StatusSortMode.Name ? 1 : 0;
+        SortBox.SelectionChanged += (_, _) =>
+        {
+            var mode = SortBox.SelectedIndex == 1 ? StatusSortMode.Name : StatusSortMode.Recent;
+            if (mode == Cfg.StatusSort) return;
+            Cfg.StatusSort = mode;
+            A.SaveConfig(); // Changed → 목록 다시 그림
+        };
+
         PlaceholderHelp.Text = "메시지 예약에 양식을 지정하면, 대상이 모두 올라갔을 때 아래 값으로 채워져요.\n" + MessageTemplate.Help;
         VersionText.Text = $"StoreWatcher v{typeof(App).Assembly.GetName().Version?.ToString(3)} · 설정 위치: {Storage.Dir}";
         LoadSettings();
@@ -43,11 +52,15 @@ public partial class MainWindow : Window
     /// <summary>입력 중인 폼은 건드리지 않고 목록만 갱신</summary>
     private void RenderDynamic()
     {
+        if (SkinBox.Tag is List<string> sids && SkinBox.SelectedIndex >= 0 && sids[SkinBox.SelectedIndex] != CatSkins.Resolve(Cfg)) SyncSkinBox();
         CheckButton.IsEnabled = !A.IsChecking;
         CheckButton.Content = A.IsChecking ? "확인 중…" : "지금 확인";
         LastCheckedText.Text = A.State.LastCheckedLocal is { } t ? $"마지막 확인: {t:yyyy-MM-dd HH:mm}" : "아직 확인 전";
         ErrorText.IsVisible = A.LastError != null;
         ErrorText.Text = A.LastError;
+        TeamText.IsVisible = A.TeamImportMessage != null;
+        TeamText.Text = A.TeamImportMessage;
+        TeamText.Foreground = A.TeamImportFailed ? Brushes.OrangeRed : Brushes.SeaGreen;
 
         RenderStatus();
         RenderHistory();
@@ -95,10 +108,20 @@ public partial class MainWindow : Window
     {
         StatusList.Children.Clear();
         var targets = Cfg.Targets.Where(t => t.Enabled).ToList();
+        SortRow.IsVisible = targets.Count > 1;
         if (targets.Count == 0)
         {
-            StatusList.Children.Add(Text("감시할 앱이 없어요. 연결 도우미로 개발자 계정을 연결하거나, '계정·앱' 탭에서 공개 스토어 앱을 추가하세요.", 13));
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new(0, 8, 0, 0) };
+            if (Cfg.Targets.Count > 0)
+            {
+                // 앱은 있는데 모두 꺼져 있음 (팀 설정으로 받은 직후 등)
+                StatusList.Children.Add(Text($"앱 {Cfg.Targets.Count}개가 있지만 모두 꺼져 있어요. 맡은 앱을 골라 켜세요.", 13));
+                var pick = new Button { Content = "감시할 앱 고르기", Classes = { "accent" }, Margin = new(0, 8, 0, 0) };
+                pick.Click += (_, _) => A.ShowAppPicker(null, this);
+                StatusList.Children.Add(pick);
+                return;
+            }
+            StatusList.Children.Add(Text("감시할 앱이 없어요. 연결 도우미로 개발자 계정을 연결하거나, '계정·앱' 탭에서 공개 스토어 앱을 추가하세요.", 13));
             var g = new Button { Content = "Google Play 연결 도우미", Classes = { "accent" } };
             g.Click += OnGoogleGuideClick;
             var ap = new Button { Content = "App Store 연결 도우미", Classes = { "accent" } };
@@ -109,11 +132,20 @@ public partial class MainWindow : Window
             return;
         }
 
-        foreach (var group in targets.GroupBy(t => t.Name))
+        foreach (var group in StatusOrder.Groups(Cfg, A.State, Cfg.StatusSort))
         {
             var body = new StackPanel { Spacing = 4 };
-            body.Children.Add(Text(group.Key, 15, weight: FontWeight.SemiBold));
-            foreach (var t in group.OrderBy(t => t.Platform))
+            var title = new Grid { ColumnDefinitions = new("*,Auto") };
+            title.Children.Add(Text(group.Name, 15, weight: FontWeight.SemiBold));
+            if (group.LastUpdate is { } lu)
+            {
+                var when = Text($"최근 업데이트 {lu:yyyy-MM-dd}", 11, Brushes.Gray);
+                when.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(when, 1);
+                title.Children.Add(when);
+            }
+            body.Children.Add(title);
+            foreach (var t in group.Targets)
             {
                 var account = t.AccountId == null ? null : Cfg.Accounts.FirstOrDefault(a => a.Id == t.AccountId);
                 foreach (var track in Watcher.TracksFor(t, account)) body.Children.Add(StatusRow(t, track));
@@ -135,8 +167,9 @@ public partial class MainWindow : Window
 
         void Add(Control c) { c.Margin = new(0, 0, 8, 0); row.Children.Add(c); }
 
-        if (result?.Error != null)
-            Add(Text($"오류: {result.Error}", color: Brushes.OrangeRed));
+        var error = result?.Error;
+        if (error != null && snap == null)
+            Add(Text(ShortError(error), color: Brushes.OrangeRed));
         else if (snap == null)
             Add(Text("확인 전", color: Brushes.Gray));
         else if (!snap.Found)
@@ -157,13 +190,25 @@ public partial class MainWindow : Window
                     color: snap.Pending.State == ReleaseState.Rejected ? Brushes.OrangeRed : Brushes.DodgerBlue));
         }
 
+        // 오류여도 마지막으로 확인한 값은 보여주고, 오류는 짧게 덧붙임 (전체 내용은 툴팁)
+        if (error != null && snap != null) Add(Text("⚠ " + ShortError(error), 11, Brushes.DarkOrange));
+
         if (A.Unseen.Contains(t.Key)) Add(Badge("NEW", Brushes.SeaGreen));
 
         var wrap = new Border { Child = row, Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand) };
-        ToolTip.SetTip(wrap, (t.AppKey + (snap?.ReleaseNotes is { Length: > 0 } n ? $"\n\n{n}" : "")) + "\n\n클릭: 스토어 페이지 열기");
+        ToolTip.SetTip(wrap, t.AppKey + (snap?.ReleaseNotes is { Length: > 0 } n ? $"\n\n{n}" : "")
+            + (error != null ? $"\n\n오류: {error}" : "") + "\n\n클릭: 스토어 페이지 열기");
         var url = snap?.Url;
         if (url != null) wrap.PointerPressed += (_, _) => OsIntegration.Open(url);
         return wrap;
+    }
+
+    /// <summary>오류 한 줄 요약: 응답 본문(JSON 등)은 빼고 앞부분만</summary>
+    public static string ShortError(string error)
+    {
+        var cut = error.IndexOfAny(new[] { '{', '\n', '<' });
+        var s = (cut > 0 ? error[..cut] : error).TrimEnd(' ', ':');
+        return s.Length > 90 ? s[..90] + "…" : s;
     }
 
     private void RenderHistory()
@@ -387,6 +432,7 @@ public partial class MainWindow : Window
                 };
                 right.Children.Add(tf);
             }
+            right.Children.Add(SmallButton("감시할 앱 고르기", () => A.ShowAppPicker(a.Id, this)));
             right.Children.Add(SmallButton("앱 다시 불러오기", () => _ = SyncAccountAsync(a)));
             right.Children.Add(SmallButton("삭제", () =>
             {
@@ -416,6 +462,15 @@ public partial class MainWindow : Window
         }
 
         TargetList.Children.Clear();
+        if (Cfg.Targets.Count > 0)
+        {
+            var head = new Grid { ColumnDefinitions = new("*,Auto"), Margin = new(0, 0, 0, 4) };
+            head.Children.Add(Text($"{Cfg.Targets.Count}개 중 {Cfg.Targets.Count(t => t.Enabled)}개 감시 중 · 체크를 끄면 알림에서 빠져요", 11, Brushes.Gray));
+            var pick = SmallButton("감시할 앱 고르기", () => A.ShowAppPicker(null, this));
+            Grid.SetColumn(pick, 1);
+            head.Children.Add(pick);
+            TargetList.Children.Add(head);
+        }
         foreach (var t in Cfg.Targets.OrderBy(t => t.Name).ThenBy(t => t.Platform))
         {
             var src = t.AccountId == null ? "공개 스토어" : Cfg.Accounts.FirstOrDefault(a => a.Id == t.AccountId)?.DisplayName ?? "계정 없음";
@@ -430,6 +485,7 @@ public partial class MainWindow : Window
             var row = new Grid { ColumnDefinitions = new("*,Auto") };
             row.Children.Add(cb);
             var del = SmallButton("삭제", () => { Cfg.Targets.Remove(t); A.SaveConfig(); });
+            if (t.AccountId != null) ToolTip.SetTip(del, "계정에서 불러온 앱은 '앱 다시 불러오기' 때 다시 추가돼요. 알림만 끄려면 체크를 해제하세요.");
             Grid.SetColumn(del, 1);
             row.Children.Add(del);
             TargetList.Children.Add(row);
@@ -444,7 +500,9 @@ public partial class MainWindow : Window
         {
             var added = await Task.Run(() => Watcher.SyncAccountAsync(Cfg, a));
             A.SaveConfig();
-            AccountMsg.Text = $"'{a.DisplayName}': 새 앱 {added}개 추가됨";
+            AccountMsg.Text = added > 0
+                ? $"'{a.DisplayName}': 새 앱 {added}개 추가됨 · 원하지 않는 앱은 '감시할 앱 고르기'에서 체크를 끄세요"
+                : $"'{a.DisplayName}': 새로 추가된 앱 없음";
             if (added > 0) await A.CheckNowAsync(); // 기준값 저장
         }
         catch (Exception ex)
@@ -542,6 +600,8 @@ public partial class MainWindow : Window
         {
             var added = await A.AddAccountAsync(account, secret);
             AccountMsg.Text = $"'{account.DisplayName}' 연결됨 · 앱 {added}개 추가";
+            if (Cfg.Targets.Count(t => t.AccountId == account.Id) > 1)
+                A.ShowAppPicker(account.Id, this, $"'{account.DisplayName}'에서 앱 {Cfg.Targets.Count(t => t.AccountId == account.Id)}개를 불러왔어요.");
         }
         catch (Exception ex) when (SetupHelp.Explain(account.Platform, ex) is { } hint)
         {
@@ -568,8 +628,55 @@ public partial class MainWindow : Window
 
     // ═════════════ 설정 ═════════════
 
+    private bool _skinSyncing;
+
+    /// <summary>스킨 선택 상자를 설정값에 맞춤 (고양이 메뉴에서 바꿔도 따라오게)</summary>
+    private void SyncSkinBox()
+    {
+        _skinSyncing = true;
+        var ids = CatSkins.BuiltIn.Select(b => b.Id).ToList();
+        if (CatSkins.IsUsableFolder(Cfg.CatSkinFolder)) ids.Add(CatSkins.Custom);
+        SkinBox.ItemsSource = ids.Select(CatSkins.Label).ToList();
+        SkinBox.Tag = ids;
+        SkinBox.SelectedIndex = Math.Max(0, ids.IndexOf(CatSkins.Resolve(Cfg)));
+        _skinSyncing = false;
+    }
+
+    private void OnSkinChanged(object? s, SelectionChangedEventArgs e)
+    {
+        if (_skinSyncing || SkinBox.Tag is not List<string> ids || SkinBox.SelectedIndex < 0) return;
+        var id = ids[SkinBox.SelectedIndex];
+        if (id == CatSkins.Resolve(Cfg)) return;
+        A.SetCatSkin(id);
+        SkinMsg.ClearValue(TextBlock.ForegroundProperty);
+        SkinMsg.Text = $"캐릭터를 '{CatSkins.Label(id)}'(으)로 바꿨어요.";
+    }
+
+    private async void OnPickSkinFolderClick(object? s, RoutedEventArgs e)
+    {
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "고양이 그림 폴더 선택", AllowMultiple = false });
+        var path = folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
+        if (path == null) return;
+        if (!CatSkins.IsUsableFolder(path))
+        {
+            SkinMsg.Foreground = Brushes.OrangeRed;
+            SkinMsg.Text = $"이 폴더에 idle_0.png 가 없어요. 평소 모습 그림을 idle_0.png 로 넣어 주세요. ({path})";
+            return;
+        }
+        Cfg.CatSkinFolder = path;
+        A.SetCatSkin(CatSkins.Custom);
+        SyncSkinBox();
+        var missing = CatSkins.MissingFrames(path);
+        SkinMsg.ClearValue(TextBlock.ForegroundProperty);
+        SkinMsg.Text = "내 그림으로 바꿨어요." + (missing.Count > 0 ? $" 없는 그림({string.Join(", ", missing)})은 비슷한 그림으로 대신해요." : "");
+    }
+
+    public void ShowSettingsTab() => Tabs.SelectedItem = SettingsTab;
+
     private void LoadSettings()
     {
+        SyncSkinBox();
+        SkinBox.SelectionChanged += OnSkinChanged;
         SLogin.IsChecked = OsIntegration.IsLaunchAtLoginEnabled;
         SDaily.IsChecked = Cfg.DailyCheck;
         SReview.IsChecked = Cfg.NotifyReviewChanges;
@@ -618,6 +725,32 @@ public partial class MainWindow : Window
             SettingsMsg.Foreground = Brushes.OrangeRed;
             SettingsMsg.Text = ex.Message;
         }
+    }
+
+    private async void OnExportTeamClick(object? s, RoutedEventArgs e)
+    {
+        var bundle = TeamConfig.Create(Cfg, SecretStore.Get, out var missing);
+        if (bundle.Accounts.Count == 0 && bundle.Targets.Count == 0)
+        {
+            TeamMsg.Foreground = Brushes.OrangeRed;
+            TeamMsg.Text = "내보낼 계정이나 앱이 없어요. 먼저 계정을 연결하세요.";
+            return;
+        }
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "팀 설정 파일 저장",
+            SuggestedFileName = TeamConfig.FileName,
+            DefaultExtension = "storewatcher",
+        });
+        if (file == null) return;
+        await using (var stream = await file.OpenWriteAsync())
+        await using (var w = new StreamWriter(stream))
+            await w.WriteAsync(TeamConfig.Serialize(bundle));
+
+        TeamMsg.ClearValue(TextBlock.ForegroundProperty);
+        TeamMsg.Text = $"저장했어요: {file.Name} · 계정 {bundle.Accounts.Count}개, 앱 {bundle.Targets.Count}개" +
+                       (missing.Count > 0 ? $"\n키를 읽지 못해 빠진 계정: {string.Join(", ", missing)}" : "") +
+                       "\n이 파일에는 계정 키가 그대로 들어 있어요. 팀 밖으로 공유하지 마세요.";
     }
 
     private void OnOpenFolderClick(object? s, RoutedEventArgs e)

@@ -504,3 +504,217 @@ public class SetupHelpTests
     public void 관리자_부탁_문구에_서비스_계정_이메일이_들어간다() =>
         Assert.Contains("bot@proj.iam.gserviceaccount.com", SetupHelp.GooglePlayInviteRequest("bot@proj.iam.gserviceaccount.com"));
 }
+
+public class TeamConfigTests
+{
+    private static AppConfig Sample()
+    {
+        var g = new Account { Platform = Platform.GooglePlay, DisplayName = "회사 Google", ServiceAccountEmail = "bot@p.iam.gserviceaccount.com", Tracks = { "internal" } };
+        var a = new Account { Platform = Platform.AppStore, DisplayName = "회사 Apple", IssuerId = "57246542-96fe-1a63-e053-0824d011072a", KeyId = "2X9R4HXF34", WatchTestFlight = true };
+        var cfg = new AppConfig { SlackWebhookUrl = "https://hooks.slack.com/secret" };
+        cfg.Accounts.AddRange(new[] { g, a });
+        cfg.Targets.Add(new WatchTarget { Platform = Platform.GooglePlay, AppKey = "com.kigle.a", Name = "A", AccountId = g.Id });
+        cfg.Targets.Add(new WatchTarget { Platform = Platform.GooglePlay, AppKey = "com.kigle.off", Name = "꺼둔 앱", AccountId = g.Id, Enabled = false });
+        cfg.Targets.Add(new WatchTarget { Platform = Platform.AppStore, AppKey = "com.kigle.a", Name = "A", AccountId = a.Id, AppleAppId = "123" });
+        cfg.Targets.Add(new WatchTarget { Platform = Platform.AppStore, AppKey = "com.other", Name = "공개", AccountId = null });
+        cfg.Templates.Add(new MessageTemplate { Name = "팀 보고", Body = "{앱} {버전}" });
+        return cfg;
+    }
+
+    [Fact]
+    public void 저장했다가_읽으면_계정_키_앱_양식이_그대로다()
+    {
+        var src = Sample();
+        var secrets = new Dictionary<string, string> { [src.Accounts[0].Id] = "{json}", [src.Accounts[1].Id] = "-----BEGIN PRIVATE KEY-----" };
+        var bundle = TeamConfig.Create(src, id => secrets.GetValueOrDefault(id), out var missing);
+        Assert.Empty(missing);
+
+        var file = TeamConfig.Serialize(bundle);
+        Assert.DoesNotContain("hooks.slack.com", file); // 개인 설정은 담지 않음
+
+        var back = TeamConfig.Parse(file);
+        Assert.Equal(2, back.Accounts.Count);
+        Assert.Equal("-----BEGIN PRIVATE KEY-----", back.Accounts[1].Secret);
+        Assert.True(back.Accounts[1].Account.WatchTestFlight);
+        Assert.Equal(4, back.Targets.Count);
+        Assert.All(back.Targets, t => Assert.False(t.Enabled)); // 내 체크 상태와 상관없이 모두 꺼진 채로 (팀원이 각자 고름)
+        Assert.Contains(back.Templates, t => t.Name == "팀 보고");
+    }
+
+    [Theory]
+    [InlineData("{\"hello\":1}")]
+    [InlineData("not json")]
+    [InlineData("{\"format\":\"storewatcher-team\"}")]
+    public void 다른_파일이면_알아보기_쉬운_오류(string text) =>
+        Assert.Contains("팀 설정 파일이 아니에요", Assert.Throws<InvalidDataException>(() => TeamConfig.Parse(text)).Message);
+
+    [Fact]
+    public void 키를_못_읽는_계정은_빠지고_그_계정_앱도_빠진다()
+    {
+        var src = Sample();
+        var bundle = TeamConfig.Create(src, id => id == src.Accounts[1].Id ? "p8" : null, out var missing);
+        Assert.Equal(new[] { "회사 Google" }, missing);
+        Assert.Single(bundle.Accounts);
+        Assert.DoesNotContain(bundle.Targets, t => t.Platform == Platform.GooglePlay);
+        Assert.Contains(bundle.Targets, t => t.AccountId == null); // 공개 스토어 앱은 포함
+    }
+
+    [Fact]
+    public void 가져오기는_새_계정을_추가하고_기존_앱_설정은_건드리지_않는다()
+    {
+        var src = Sample();
+        var bundle = TeamConfig.Create(src, id => "secret-" + id, out _);
+
+        // 이미 같은 Apple 키와 A 앱(내가 꺼 둔)을 가진 팀원
+        var mine = new AppConfig();
+        var myApple = new Account { Platform = Platform.AppStore, DisplayName = "내 Apple", IssuerId = src.Accounts[1].IssuerId, KeyId = src.Accounts[1].KeyId };
+        mine.Accounts.Add(myApple);
+        mine.Targets.Add(new WatchTarget { Platform = Platform.AppStore, AppKey = "com.kigle.a", Name = "A", AccountId = myApple.Id, Enabled = false });
+
+        var stored = new Dictionary<string, string>();
+        var r = TeamConfig.Merge(mine, bundle, (id, s) => stored[id] = s);
+
+        Assert.Equal(1, r.AccountsAdded);    // Google 새로 추가
+        Assert.Equal(1, r.AccountsUpdated);  // Apple 은 같은 키 → 키만 갱신
+        Assert.Equal(2, mine.Accounts.Count);
+        Assert.Equal(3, r.TargetsAdded);     // Google 2개 + 공개 1개 (iOS A 는 이미 있음)
+        Assert.False(mine.Targets.Single(t => t.Platform == Platform.AppStore && t.AppKey == "com.kigle.a").Enabled); // 내가 끈 건 그대로
+        Assert.All(mine.Targets.Where(t => t.Platform == Platform.GooglePlay), t => Assert.False(t.Enabled)); // 새로 받은 앱은 꺼진 채로
+
+        var newGoogle = mine.Accounts.Single(a => a.Platform == Platform.GooglePlay);
+        Assert.NotEqual(src.Accounts[0].Id, newGoogle.Id);                   // 새 Id 발급
+        Assert.True(stored.ContainsKey(newGoogle.Id) && stored.ContainsKey(myApple.Id));
+        Assert.All(mine.Targets.Where(t => t.Platform == Platform.GooglePlay), t => Assert.Equal(newGoogle.Id, t.AccountId));
+
+        // 두 번 가져와도 중복되지 않음
+        var again = TeamConfig.Merge(mine, bundle, (_, _) => { });
+        Assert.Equal(0, again.AccountsAdded);
+        Assert.Equal(0, again.TargetsAdded);
+        Assert.Equal(0, again.TemplatesAdded);
+    }
+}
+
+public class StatusOrderTests
+{
+    [Fact]
+    public void 기본은_최근_업데이트순이고_날짜_모르는_앱은_뒤로()
+    {
+        var cfg = new AppConfig();
+        cfg.Targets.Add(new WatchTarget { Platform = Platform.GooglePlay, AppKey = "a", Name = "가나다" });
+        cfg.Targets.Add(new WatchTarget { Platform = Platform.AppStore, AppKey = "b", Name = "Zoo" });
+        cfg.Targets.Add(new WatchTarget { Platform = Platform.GooglePlay, AppKey = "b", Name = "Zoo" });
+        cfg.Targets.Add(new WatchTarget { Platform = Platform.GooglePlay, AppKey = "c", Name = "모름" });
+        cfg.Targets.Add(new WatchTarget { Platform = Platform.GooglePlay, AppKey = "d", Name = "꺼짐", Enabled = false });
+
+        var state = new AppState();
+        state.Snapshots[Watcher.SnapshotKey(cfg.Targets[0], null)] = new Snapshot { Found = true, StoreDate = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds() };
+        state.Snapshots[Watcher.SnapshotKey(cfg.Targets[1], null)] = new Snapshot { Found = true, StoreDate = new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds() };
+        // Zoo 의 Android 는 기록에만 더 최근 업데이트가 있음
+        state.History.Add(new StoreEvent { Platform = Platform.GooglePlay, AppKey = "b", Date = new DateTime(2026, 12, 5) });
+
+        var recent = StatusOrder.Groups(cfg, state, StatusSortMode.Recent);
+        Assert.Equal(new[] { "Zoo", "가나다", "모름" }, recent.Select(g => g.Name));
+        Assert.Equal(new DateTime(2026, 12, 5), recent[0].LastUpdate);
+        Assert.Null(recent[2].LastUpdate);
+        Assert.Equal(2, recent[0].Targets.Count);
+
+        var byName = StatusOrder.Groups(cfg, state, StatusSortMode.Name);
+        Assert.Equal(new[] { "Zoo", "가나다", "모름" }.OrderBy(n => n, StringComparer.Create(System.Globalization.CultureInfo.CurrentCulture, true)), byName.Select(g => g.Name));
+        Assert.DoesNotContain(byName, g => g.Name == "꺼짐");
+    }
+
+    [Fact]
+    public void 새_설정의_기본_정렬은_최근_업데이트순() =>
+        Assert.Equal(StatusSortMode.Recent, new AppConfig().StatusSort);
+}
+
+public class CatSkinTests
+{
+    [Fact]
+    public void 모르는_스킨이나_그림_없는_폴더는_기본_치즈()
+    {
+        Assert.Equal("cheese", CatSkins.Resolve(new AppConfig()));
+        Assert.Equal("tuxedo", CatSkins.Resolve(new AppConfig { CatSkin = "tuxedo" }));
+        Assert.Equal("cheese", CatSkins.Resolve(new AppConfig { CatSkin = "없는스킨" }));
+        Assert.Equal("cheese", CatSkins.Resolve(new AppConfig { CatSkin = CatSkins.Custom, CatSkinFolder = "/없는/폴더" }));
+    }
+
+    [Fact]
+    public void 내_그림_폴더는_없는_그림을_비슷한_그림으로_대신한다()
+    {
+        var dir = Directory.CreateTempSubdirectory("swskin").FullName;
+        try
+        {
+            Assert.False(CatSkins.IsUsableFolder(dir));
+            File.WriteAllBytes(Path.Combine(dir, "idle_0.png"), new byte[] { 1 });
+            File.WriteAllBytes(Path.Combine(dir, "sleep_0.png"), new byte[] { 1 });
+            Assert.True(CatSkins.IsUsableFolder(dir));
+            Assert.Equal(CatSkins.Custom, CatSkins.Resolve(new AppConfig { CatSkin = CatSkins.Custom, CatSkinFolder = dir }));
+
+            Assert.EndsWith("sleep_0.png", CatSkins.CustomFile(dir, "sleep_1"));
+            Assert.EndsWith("idle_0.png", CatSkins.CustomFile(dir, "alert_1"));
+            Assert.EndsWith("idle_0.png", CatSkins.CustomFile(dir, "blink"));
+            Assert.Equal(7, CatSkins.MissingFrames(dir).Count);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void 기본_스킨_그림이_모두_들어_있다()
+    {
+        var root = AppContext.BaseDirectory;
+        while (root != null && !Directory.Exists(Path.Combine(root, "src", "StoreWatcher"))) root = Path.GetDirectoryName(root);
+        Assert.NotNull(root);
+        foreach (var (id, _) in CatSkins.BuiltIn)
+            foreach (var f in CatSkins.Frames)
+                Assert.True(File.Exists(Path.Combine(root!, "src", "StoreWatcher", "Assets", "Cat", id, f + ".png")), $"{id}/{f}.png 없음");
+    }
+
+    [Fact]
+    public void 걸어_다니는_줄무늬_고양이는_걷기_그림_4장이_있다()
+    {
+        var root = AppContext.BaseDirectory;
+        while (root != null && !Directory.Exists(Path.Combine(root, "src", "StoreWatcher"))) root = Path.GetDirectoryName(root);
+        foreach (var f in CatSkins.WalkFrames)
+            Assert.True(File.Exists(Path.Combine(root!, "src", "StoreWatcher", "Assets", "Cat", "tabby", f + ".png")), $"tabby/{f}.png 없음");
+        Assert.True(CatSkins.IsBuiltIn("tabby"));
+    }
+
+    [Fact]
+    public void 기본_스킨_그림은_모두_136x96_이다()
+    {
+        // 창의 그림 칸이 136x96 이라 크기가 다르면 늘어나서 도트가 고르지 않게 보임
+        var root = AppContext.BaseDirectory;
+        while (root != null && !Directory.Exists(Path.Combine(root, "src", "StoreWatcher"))) root = Path.GetDirectoryName(root);
+        var dir = Path.Combine(root!, "src", "StoreWatcher", "Assets", "Cat");
+        foreach (var path in Directory.GetFiles(dir, "*.png", SearchOption.AllDirectories))
+        {
+            var b = File.ReadAllBytes(path);
+            // PNG IHDR: 16바이트부터 폭, 20바이트부터 높이 (빅엔디언)
+            int w = (b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19];
+            int h = (b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23];
+            Assert.True(w == 136 && h == 96, $"{Path.GetRelativePath(dir, path)} 크기 {w}x{h}");
+        }
+    }
+}
+
+public class QuotaTests
+{
+    [Fact]
+    public void 한도_초과_응답을_알아본다()
+    {
+        Assert.True(Http.IsQuota(System.Net.HttpStatusCode.Forbidden,
+            "{\"error\":{\"code\":403,\"message\":\"Listing releases quota exceeded.\",\"status\":\"PERMISSION_DENIED\"}}"));
+        Assert.True(Http.IsQuota(System.Net.HttpStatusCode.TooManyRequests, ""));
+        Assert.False(Http.IsQuota(System.Net.HttpStatusCode.Forbidden,
+            "{\"error\":{\"code\":403,\"message\":\"The caller does not have permission\",\"status\":\"PERMISSION_DENIED\"}}"));
+    }
+
+    [Fact]
+    public void 한도_초과는_권한_문제로_설명하지_않는다()
+    {
+        var ex = new QuotaExceededException("Google Play 릴리스 조회(production)", System.Net.HttpStatusCode.Forbidden);
+        Assert.Contains("한도", SetupHelp.Explain(Platform.GooglePlay, ex));
+        Assert.DoesNotContain("권한", SetupHelp.Explain(Platform.GooglePlay, ex));
+    }
+}

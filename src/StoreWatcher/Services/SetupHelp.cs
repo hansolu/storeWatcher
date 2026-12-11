@@ -54,8 +54,8 @@ public static class SetupHelp
         Play Console → 사용자 및 권한 → 새 사용자 초대에서 아래 이메일을 초대해 주실 수 있을까요?
 
         이메일: {serviceAccountEmail}
-        권한: 감시할 앱에 '앱 정보 보기(읽기 전용)' + '출시 관리'의 보기 권한
-        (스토어 변경 권한은 필요 없어요. 출시 상태만 읽어요.)
+        권한: 감시할 앱에 '앱 정보 보기 및 일괄 보고서 다운로드(읽기 전용)'
+        (출시 상태만 읽어요. 혹시 출시 상태 조회에서 권한 오류가 나면 '앱을 테스트 트랙으로 출시' 권한을 추가로 부탁드릴게요.)
         """;
 
     public const string AppStoreKeyRequest =
@@ -75,6 +75,9 @@ public static class SetupHelp
     {
         var msg = ex.Message;
         var status = (ex as HttpRequestException)?.StatusCode;
+
+        if (ex is QuotaExceededException)
+            return "스토어 조회 한도를 넘었어요. 감시하는 앱이 아주 많거나 짧은 시간에 여러 번 확인하면 생겨요. 잠시(수십 분~하루) 뒤 저절로 풀려요. 계정 연결은 키가 맞으면 그대로 두고 나중에 다시 확인하면 돼요.";
 
         if (ex is HttpRequestException { StatusCode: null } || ex is TaskCanceledException)
             return "인터넷 연결을 확인한 뒤 다시 시도하세요. (회사 방화벽·VPN이 막고 있을 수도 있어요)";

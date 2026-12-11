@@ -72,6 +72,14 @@ STOREWATCHER_DIR=/tmp/sw-test dotnet run --project src/StoreWatcher -- --cat-dem
 
 키는 PC 밖으로 나가지 않습니다. macOS는 **키체인**, Windows는 **DPAPI**(현재 사용자 계정 암호화)로 저장돼요.
 
+### 팀에 미리 연결된 버전 나눠 주기 (선택)
+팀원마다 키를 등록하기 번거로우면, 한 사람이 연결한 설정을 넣은 팀용 zip을 만들 수 있어요.
+1. 계정을 연결하고 **감시할 앱 고르기**로 앱을 고른 뒤, **설정 → 팀 설정 파일 내보내기**로 `team.storewatcher` 저장
+2. `./scripts/make_team_zip.sh ~/Desktop/team.storewatcher` → `dist/team/`에 Mac(Apple Silicon·Intel)·Windows zip 생성
+3. 팀원은 zip을 풀어 실행만 하면 첫 실행 때 계정·앱·보고 양식이 자동으로 들어와요. (Slack 주소·메시지 예약은 각자)
+
+> ⚠ `team.storewatcher`와 팀용 zip에는 계정 키가 **암호화 없이** 들어 있어요. 팀 안에서만 전달하고, GitHub·공개 채널에 올리지 마세요. (`*.storewatcher`는 `.gitignore`에 등록돼 있어요)
+
 ## 메시지 예약 + 보고 양식
 
 1. **메시지 예약** 탭에서 기다리는 앱·스토어를 고르고(여러 앱·스토어 동시 가능) 변경사항을 적습니다.

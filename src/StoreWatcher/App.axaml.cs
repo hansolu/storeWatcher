@@ -29,6 +29,7 @@ public partial class App : Application
     private NativeMenuItem? _statusItem;
     private DispatcherTimer? _timer;
     private DateTime _lastIntervalCheck = DateTime.Now;
+    private IDisposable? _showRequests;
 
     public static App Instance => (App)Current!;
 
@@ -36,6 +37,26 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        base.OnFrameworkInitializationCompleted();
+
+        // 다른 StoreWatcher가 응답 없이 잠금을 잡고 있음 → 끄고 새로 실행할지 물어봄
+        if (Program.InstanceLock == null)
+        {
+            new AlreadyRunningWindow().Show();
+            return;
+        }
+        Start();
+    }
+
+    /// <summary>잠금을 잡은 뒤의 실제 시작</summary>
+    public void Start()
+    {
+        _showRequests = SingleInstance.WatchShowRequests(() => Dispatcher.UIThread.Post(() =>
+        {
+            ShowCat();
+            ShowWindow();
+        }));
+
         Config = Storage.LoadConfig();
         State = Storage.LoadState();
         var firstRun = !File.Exists(Storage.ConfigPath);
@@ -52,8 +73,6 @@ public partial class App : Application
             if (newDay || interval) await CheckNowAsync();
         };
         _timer.Start();
-
-        base.OnFrameworkInitializationCompleted();
 
         // 평소엔 화면에 고양이만. 처음 실행이면 계정 연결을 위해 설정 창도 연다.
         ShowCat();
@@ -79,7 +98,7 @@ public partial class App : Application
         var check = new NativeMenuItem("지금 확인");
         check.Click += async (_, _) => await CheckNowAsync();
         var quit = new NativeMenuItem("종료");
-        quit.Click += (_, _) => (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
+        quit.Click += (_, _) => Quit();
 
         var menu = new NativeMenu();
         menu.Items.Add(_statusItem);
@@ -103,6 +122,23 @@ public partial class App : Application
         tray.Clicked += (_, _) => ShowWindow(); // Windows: 트레이 아이콘 클릭 시 창 열기
 
         TrayIcon.SetIcons(this, new TrayIcons { tray });
+    }
+
+    /// <summary>
+    /// 종료. 정상 종료를 시도하고, 2초 안에 끝나지 않으면 강제로 끝냄
+    /// (메뉴 클릭이 종료 요청을 놓치거나 창 정리가 멈춰도 프로세스가 남지 않게)
+    /// </summary>
+    public void Quit()
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            Environment.Exit(0);
+        });
+        _showRequests?.Dispose();
+        _timer?.Stop();
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) desktop.Shutdown();
+        else Environment.Exit(0);
     }
 
     public void ShowWindow()

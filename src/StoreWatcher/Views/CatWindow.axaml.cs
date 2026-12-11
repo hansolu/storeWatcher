@@ -180,8 +180,7 @@ public partial class CatWindow : Window
 
     private void OnMenuCheck(object? sender, RoutedEventArgs e) => _ = A.CheckNowAsync();
     private void OnMenuSettings(object? sender, RoutedEventArgs e) => A.ShowWindow();
-    private void OnMenuQuit(object? sender, RoutedEventArgs e) =>
-        (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
+    private void OnMenuQuit(object? sender, RoutedEventArgs e) => A.Quit();
 
     // ═════════════ 말풍선 ═════════════
 

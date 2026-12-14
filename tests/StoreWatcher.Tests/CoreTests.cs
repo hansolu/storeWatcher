@@ -612,15 +612,19 @@ public class StatusOrderTests
         // Zoo 의 Android 는 기록에만 더 최근 업데이트가 있음
         state.History.Add(new StoreEvent { Platform = Platform.GooglePlay, AppKey = "b", Date = new DateTime(2026, 12, 5) });
 
-        var recent = StatusOrder.Groups(cfg, state, StatusSortMode.Recent);
-        Assert.Equal(new[] { "Zoo", "가나다", "모름" }, recent.Select(g => g.Name));
+        // 같은 게임(Zoo)도 AOS·iOS 를 따로, 각자 날짜로 정렬
+        string Id((WatchTarget Target, DateTime? LastUpdate) e) => $"{Messages.PlatformTag(e.Target.Platform)}-{e.Target.Name}";
+        var recent = StatusOrder.Entries(cfg, state, StatusSortMode.Recent);
+        Assert.Equal(new[] { "AOS-Zoo", "AOS-가나다", "iOS-Zoo", "AOS-모름" }, recent.Select(Id));
         Assert.Equal(new DateTime(2026, 12, 5), recent[0].LastUpdate);
-        Assert.Null(recent[2].LastUpdate);
-        Assert.Equal(2, recent[0].Targets.Count);
+        Assert.Equal(new DateTime(2026, 10, 1), recent[2].LastUpdate!.Value.Date);
+        Assert.Null(recent[3].LastUpdate);
 
-        var byName = StatusOrder.Groups(cfg, state, StatusSortMode.Name);
-        Assert.Equal(new[] { "Zoo", "가나다", "모름" }.OrderBy(n => n, StringComparer.Create(System.Globalization.CultureInfo.CurrentCulture, true)), byName.Select(g => g.Name));
-        Assert.DoesNotContain(byName, g => g.Name == "꺼짐");
+        var byName = StatusOrder.Entries(cfg, state, StatusSortMode.Name);
+        var names = new[] { "Zoo", "가나다", "모름" }.OrderBy(n => n, StringComparer.Create(System.Globalization.CultureInfo.CurrentCulture, true)).ToList();
+        Assert.Equal(names, byName.Select(e => e.Target.Name).Distinct());
+        Assert.Equal(new[] { "AOS-Zoo", "iOS-Zoo" }, byName.Where(e => e.Target.Name == "Zoo").Select(Id)); // 이름이 같으면 AOS 다음 iOS
+        Assert.DoesNotContain(byName, e => e.Target.Name == "꺼짐");
     }
 
     [Fact]
@@ -716,5 +720,144 @@ public class QuotaTests
         var ex = new QuotaExceededException("Google Play 릴리스 조회(production)", System.Net.HttpStatusCode.Forbidden);
         Assert.Contains("한도", SetupHelp.Explain(Platform.GooglePlay, ex));
         Assert.DoesNotContain("권한", SetupHelp.Explain(Platform.GooglePlay, ex));
+    }
+}
+
+public class LaunchAtLoginTests
+{
+    [Fact]
+    public void Mac_앱_번들이면_open_으로_띄우고_번들_경로를_기억한다()
+    {
+        var exe = "/Users/me/My Apps/StoreWatcher.app/Contents/MacOS/StoreWatcher";
+        Assert.Equal("/Users/me/My Apps/StoreWatcher.app", OsIntegration.AppBundleOf(exe));
+        var xml = OsIntegration.MacAgentXml(exe);
+        Assert.Contains("<string>/usr/bin/open</string>", xml);
+        Assert.Contains("<string>--background</string>", xml);
+        Assert.Equal("/Users/me/My Apps/StoreWatcher.app", OsIntegration.RegisteredTarget(xml));
+        // plist 는 첫 글자부터 <?xml 이어야 하고, XML 로 읽혀야 함
+        Assert.StartsWith("<?xml", xml);
+        var doc = System.Xml.Linq.XDocument.Parse(xml);
+        var args = doc.Descendants("array").Single().Elements("string").Select(e => e.Value).ToList();
+        Assert.Equal(new[] { "/usr/bin/open", "-g", "/Users/me/My Apps/StoreWatcher.app", "--args", "--background" }, args);
+    }
+
+    [Fact]
+    public void 번들이_아니면_실행_파일을_바로_띄운다()
+    {
+        var xml = OsIntegration.MacAgentXml("/opt/sw/StoreWatcher");
+        Assert.DoesNotContain("/usr/bin/open", xml);
+        Assert.Equal("/opt/sw/StoreWatcher", OsIntegration.RegisteredTarget(xml));
+    }
+
+    [Fact]
+    public void Windows_등록_값에서_경로를_읽는다()
+    {
+        Assert.Equal(@"C:\Tools\StoreWatcher\StoreWatcher.exe",
+            OsIntegration.RegisteredTarget("\"C:\\Tools\\StoreWatcher\\StoreWatcher.exe\" --background"));
+    }
+}
+
+public class PlatformTagTests
+{
+    [Fact]
+    public void 앱스토어는_iOS_구글플레이는_AOS()
+    {
+        Assert.Equal("iOS", Messages.PlatformTag(Platform.AppStore));
+        Assert.Equal("AOS", Messages.PlatformTag(Platform.GooglePlay));
+    }
+}
+
+public class RowLastUpdateTests
+{
+    [Fact]
+    public void iOS_와_AOS_날짜를_따로_계산하고_앱_날짜는_둘_중_최근()
+    {
+        var ios = new WatchTarget { Platform = Platform.AppStore, AppKey = "1", Name = "앱" };
+        var aos = new WatchTarget { Platform = Platform.GooglePlay, AppKey = "com.a", Name = "앱" };
+        var state = new AppState();
+        state.Snapshots[ios.Key] = new Snapshot { Found = true, StoreDate = new DateTimeOffset(2026, 12, 1, 3, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds() };
+        state.History.Add(new StoreEvent { Platform = Platform.GooglePlay, AppKey = "com.a", Track = "production", Date = new DateTime(2026, 12, 10) });
+        state.History.Add(new StoreEvent { Platform = Platform.GooglePlay, AppKey = "com.a", Track = "internal", Date = new DateTime(2026, 12, 12) });
+
+        Assert.Equal(new DateTime(2026, 12, 1), StatusOrder.LastUpdate(ios, null, state)!.Value.Date);
+        Assert.Equal(new DateTime(2026, 12, 10), StatusOrder.LastUpdate(aos, null, state));        // 공개 트랙
+        Assert.Equal(new DateTime(2026, 12, 12), StatusOrder.LastUpdate(aos, "internal", state));  // 내부 트랙은 따로
+        var cfg = new AppConfig { Targets = { ios, aos } };
+        Assert.Equal(new DateTime(2026, 12, 10), StatusOrder.LastUpdate(new[] { ios, aos }, cfg, state));
+    }
+}
+
+public class PublicDateTests
+{
+    [Fact]
+    public void 공개_페이지_버전이_같거나_숫자가_없으면_날짜가_최신()
+    {
+        Assert.True(Watcher.PublicDateMatches("1.0.11", "1.0.11"));
+        Assert.True(Watcher.PublicDateMatches("기기에 따라 다름", "1.0.11"));
+        Assert.False(Watcher.PublicDateMatches("1.0.10", "1.0.11")); // 공개 페이지가 아직 이전 버전 → 다시 조회
+    }
+
+    [Fact]
+    public void 계정_앱은_날짜만_바뀐_것을_업데이트로_보지_않는다()
+    {
+        var t = new WatchTarget { Platform = Platform.GooglePlay, AppKey = "com.a", Name = "A" };
+        var prev = new Snapshot { Found = true, Live = new ReleaseInfo { Version = "1.0", State = ReleaseState.Live }, StoreDate = 100, StoreDateVersion = "0.9" };
+        var cur = new Snapshot { Found = true, Live = new ReleaseInfo { Version = "1.0", State = ReleaseState.Live }, StoreDate = 200, StoreDateVersion = "1.0" };
+        Assert.Empty(ChangeDetector.Compare(t, prev, cur, "production", true));
+    }
+}
+
+public class QuotaSavingTests
+{
+    [Fact]
+    public void 방금_확인했으면_켤_때_다시_확인하지_않는다()
+    {
+        var now = new DateTime(2026, 12, 14, 12, 0, 0);
+        Assert.True(Watcher.ShouldCheckOnLaunch(null, now));
+        Assert.False(Watcher.ShouldCheckOnLaunch(now.AddMinutes(-5), now));
+        Assert.True(Watcher.ShouldCheckOnLaunch(now.AddMinutes(-20), now));
+        Assert.True(Watcher.ShouldCheckOnLaunch(now.AddHours(1), now)); // 시계가 바뀐 경우
+    }
+
+    [Fact]
+    public void 공개_줄을_테스트_트랙보다_먼저_확인한다()
+    {
+        var t = new WatchTarget { Platform = Platform.GooglePlay, AppKey = "a", Name = "A" };
+        var order = Watcher.OrderForCheck(new (WatchTarget, Account?, string?)[] { (t, null, "internal"), (t, null, "production"), (t, null, Watcher.TestFlightTrack), (t, null, null) });
+        Assert.Equal(new string?[] { "production", null, "internal", Watcher.TestFlightTrack }, order.Select(o => o.Track));
+    }
+
+    [Fact]
+    public void 공개_페이지_대신_값의_날짜도_최근_업데이트에_쓴다()
+    {
+        var t = new WatchTarget { Platform = Platform.GooglePlay, AppKey = "a", Name = "A" };
+        var state = new AppState();
+        var key = Watcher.SnapshotKey(t, "production");
+        state.Snapshots[key] = new Snapshot { Found = true, Live = new ReleaseInfo { Version = "1.0", Build = "1" } };
+        state.PublicInfo[key] = new Snapshot { Found = true, Live = new ReleaseInfo { Version = "1.1" }, StoreDate = new DateTimeOffset(2026, 12, 13, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds() };
+        Assert.Equal(new DateTimeOffset(2026, 12, 13, 0, 0, 0, TimeSpan.Zero).LocalDateTime, StatusOrder.LastUpdate(t, "production", state));
+    }
+}
+
+public class VersionCompareTests
+{
+    [Fact]
+    public void 버전을_숫자로_비교한다()
+    {
+        Assert.True(Watcher.CompareVersions("1.0.10", "1.0.9") > 0);
+        Assert.True(Watcher.CompareVersions("1.0.18", "1.0.19") < 0);
+        Assert.Equal(0, Watcher.CompareVersions("1.0", "1.0.0"));
+        Assert.Null(Watcher.CompareVersions("기기에 따라 다름", "1.0"));
+    }
+
+    [Fact]
+    public void 기록보다_오래된_공개_페이지_날짜는_쓰지_않는다()
+    {
+        var t = new WatchTarget { Platform = Platform.GooglePlay, AppKey = "a", Name = "A" };
+        var state = new AppState();
+        var key = Watcher.SnapshotKey(t, "production");
+        state.Snapshots[key] = new Snapshot { Found = true, Live = new ReleaseInfo { Version = "1.0.19", Build = "35" } };
+        state.PublicInfo[key] = new Snapshot { Found = true, Live = new ReleaseInfo { Version = "1.0.18" }, StoreDate = 1764720000 };
+        Assert.Null(StatusOrder.LastUpdate(t, "production", state));
     }
 }

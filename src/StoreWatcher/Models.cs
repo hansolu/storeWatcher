@@ -211,6 +211,11 @@ public sealed class Snapshot
     public ReleaseInfo? Pending { get; set; }
     /// <summary>스토어 기준 공개 시각 (unix seconds, 알 수 있을 때만)</summary>
     public long? StoreDate { get; set; }
+    /// <summary>
+    /// 개발자 계정으로 확인하는 앱: StoreDate 를 공개 스토어에서 가져왔을 때 그 공개 버전.
+    /// 지금 버전과 다르면(공개 페이지가 아직 이전 버전) 다음 확인 때 다시 가져옴
+    /// </summary>
+    public string? StoreDateVersion { get; set; }
     public string? ReleaseNotes { get; set; }
     public string? Url { get; set; }
 }
@@ -220,6 +225,13 @@ public sealed class AppState
     public Dictionary<string, Snapshot> Snapshots { get; set; } = new();
     public DateTime? LastCheckedLocal { get; set; }
     public List<StoreEvent> History { get; set; } = new();
+    /// <summary>
+    /// 계정 조회가 막혔을 때(한도 초과 등) 대신 읽은 공개 스토어 정보. 표시용이며 변경 감지에는 쓰지 않음
+    /// (빌드 번호가 없어서 비교하면 거짓 '업데이트'가 생김)
+    /// </summary>
+    public Dictionary<string, Snapshot> PublicInfo { get; set; } = new();
+    /// <summary>계정별 조회 한도 초과 대기 끝 시각 (UTC). 앱을 다시 켜도 그때까지 쉼</summary>
+    public Dictionary<string, DateTime> QuotaUntil { get; set; } = new();
 }
 
 public enum EventKind

@@ -2,7 +2,11 @@ using System.Collections.Concurrent;
 
 namespace StoreWatcher.Services;
 
-public sealed record TargetResult(WatchTarget Target, string SnapshotKey, string? Track, Snapshot? Snapshot, string? Error);
+public sealed record TargetResult(WatchTarget Target, string SnapshotKey, string? Track, Snapshot? Snapshot, string? Error)
+{
+    /// <summary>조회가 막혀서 대신 읽은 공개 스토어 정보 (없으면 null)</summary>
+    public Snapshot? Public { get; init; }
+}
 
 public sealed record CheckReport(List<TargetResult> Results, List<StoreEvent> Events)
 {
@@ -81,22 +85,50 @@ public static class Watcher
         await Gate.WaitAsync(ct);
         try
         {
-            var jobs = new List<Task<(TargetResult Result, List<StoreEvent> Events)>>();
+            // 지난번 한도 초과 대기를 이어서 (앱을 다시 켜도 한도를 더 쓰지 않게)
+            var google = cfg.Accounts.Where(a => a.Platform == Platform.GooglePlay).ToList();
+            foreach (var a in google)
+                if (state.QuotaUntil.TryGetValue(a.Id, out var until))
+                    try { var c = GoogleClient(a); if (until > c.QuotaUntil) c.QuotaUntil = until; } catch { /* 키 없음 등은 조회 때 오류로 보임 */ }
+
+            // 공개(production·App Store) 줄을 먼저 보내서, 한도에 걸려도 중요한 쪽이 먼저 확인되게
+            var work = new List<(WatchTarget T, Account? A, string? Track)>();
             foreach (var t in cfg.Targets.Where(t => t.Enabled))
             {
                 var account = t.AccountId == null ? null : cfg.Accounts.FirstOrDefault(a => a.Id == t.AccountId);
-                foreach (var track in TracksFor(t, account))
-                    jobs.Add(CheckOneAsync(cfg, state, t, account, track, ct));
+                foreach (var track in TracksFor(t, account)) work.Add((t, account, track));
             }
+            var jobs = OrderForCheck(work).Select(w => CheckOneAsync(cfg, state, w.T, w.A, w.Track, ct)).ToList();
 
             var done = await Task.WhenAll(jobs);
             var events = new List<StoreEvent>();
             foreach (var (result, evs) in done)
             {
                 if (result.Error == null && result.Snapshot != null)
+                {
                     state.Snapshots[result.SnapshotKey] = result.Snapshot;
+                    state.PublicInfo.Remove(result.SnapshotKey); // 제대로 확인됐으니 대신 값은 필요 없음
+                }
+                if (result.Public is { } pub)
+                {
+                    state.PublicInfo[result.SnapshotKey] = pub;
+                    // 마지막 확인 값과 같은 버전이면 공개 날짜를 그대로 채워 둠
+                    if (state.Snapshots.TryGetValue(result.SnapshotKey, out var last) && last.Live != null
+                        && pub.StoreDate != null && PublicDateMatches(pub.Live?.Version, last.Live.Version))
+                    {
+                        last.StoreDate = pub.StoreDate;
+                        last.StoreDateVersion = pub.Live?.Version ?? "?";
+                    }
+                }
                 events.AddRange(evs);
             }
+            foreach (var a in google)
+                try
+                {
+                    var until = GoogleClient(a).QuotaUntil;
+                    if (until > DateTime.UtcNow) state.QuotaUntil[a.Id] = until; else state.QuotaUntil.Remove(a.Id);
+                }
+                catch { }
 
             ApplyReservations(cfg, events);
 
@@ -107,7 +139,7 @@ public static class Watcher
             Storage.Save(state);
             if (events.Count > 0) Storage.Save(cfg); // 예약 상태 변경 저장
 
-            return new CheckReport(done.Select(d => d.Result).ToList(), events);
+            return new CheckReport(done.Select(d => d.Item1).ToList(), events);
         }
         finally
         {
@@ -143,6 +175,8 @@ public static class Watcher
                 cur = await PublicStores.FetchAsync(t.Platform, t.AppKey, cfg.Lang, cfg.Country, ct);
             }
             cur.Title ??= t.Name;
+            if (account != null && track is null or "production" && cur.Found && cur.Live != null)
+                await FillPublicDateAsync(cfg, t, prev, cur, ct);
 
             var events = ChangeDetector.Compare(t, prev, cur, track, cfg.NotifyReviewChanges);
             foreach (var e in events) await FillDateAsync(cfg, t, account, track, cur, e, ct);
@@ -151,9 +185,83 @@ public static class Watcher
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            return (new TargetResult(t, key, track, prev, e.Message), new List<StoreEvent>());
+            // Google 공개 트랙이 막히면(한도 초과 등) Play 공개 페이지 값을 대신 읽어 둠 (표시용)
+            Snapshot? pub = null;
+            if (account?.Platform == Platform.GooglePlay && track is null or "production")
+            {
+                try
+                {
+                    var p = await PublicStores.FetchAsync(t.Platform, t.AppKey, cfg.Lang, cfg.Country, ct);
+                    if (p.Found) pub = p;
+                }
+                catch (Exception pe) when (pe is not OperationCanceledException) { /* 공개 페이지도 안 되면 그냥 오류만 */ }
+            }
+            return (new TargetResult(t, key, track, prev, e.Message) { Public = pub }, new List<StoreEvent>());
         }
     }
+
+    /// <summary>버전 비교 (1.0.10 &lt; 1.0.11). 숫자를 못 읽으면 null</summary>
+    public static int? CompareVersions(string? a, string? b)
+    {
+        static int[]? Parse(string? v) =>
+            v == null || !v.Any(char.IsDigit) ? null
+            : System.Text.RegularExpressions.Regex.Matches(v, "\\d+").Select(m => int.TryParse(m.Value, out var n) ? n : int.MaxValue).ToArray();
+        var x = Parse(a); var y = Parse(b);
+        if (x == null || y == null) return null;
+        for (var i = 0; i < Math.Max(x.Length, y.Length); i++)
+        {
+            var c = (i < x.Length ? x[i] : 0).CompareTo(i < y.Length ? y[i] : 0);
+            if (c != 0) return c;
+        }
+        return 0;
+    }
+
+    /// <summary>
+    /// 대신 읽은 공개 페이지 정보를 쓸지: 기록된 버전보다 오래된 공개 페이지(아직 반영 전)는 안 씀.
+    /// 버전을 비교할 수 없으면 씀
+    /// </summary>
+    public static bool PublicIsUsable(string? publicVersion, string? recordedVersion) =>
+        CompareVersions(publicVersion, recordedVersion) is not < 0;
+
+    /// <summary>확인 순서: 공개 줄(App Store 스토어 버전, Play production, 공개 스토어) 먼저, 테스트 트랙은 뒤로</summary>
+    public static List<(WatchTarget T, Account? A, string? Track)> OrderForCheck(IEnumerable<(WatchTarget T, Account? A, string? Track)> work) =>
+        work.OrderBy(w => w.Track is null or "production" ? 0 : 1).ToList();
+
+    /// <summary>앱을 켤 때 바로 확인할지: 방금(15분 이내) 확인했으면 건너뜀 (다시 켤 때마다 한도를 쓰지 않게)</summary>
+    public static bool ShouldCheckOnLaunch(DateTime? lastCheckedLocal, DateTime now) =>
+        lastCheckedLocal is not { } last || now - last >= TimeSpan.FromMinutes(15) || last > now;
+
+    /// <summary>
+    /// 개발자 계정 API 에는 공개 날짜가 없어서, 공개 스토어 페이지의 '최근 업데이트' 날짜로 채움.
+    /// 이미 지금 버전의 날짜를 가져왔으면 다시 조회하지 않음
+    /// </summary>
+    private static async Task FillPublicDateAsync(AppConfig cfg, WatchTarget t, Snapshot? prev, Snapshot cur, CancellationToken ct)
+    {
+        var version = cur.Live!.Version;
+        if (prev?.StoreDate != null && prev.StoreDateVersion != null)
+        {
+            cur.StoreDate = prev.StoreDate;
+            cur.StoreDateVersion = prev.StoreDateVersion;
+            if (PublicDateMatches(prev.StoreDateVersion, version)) return;
+        }
+        try
+        {
+            var pub = await PublicStores.FetchAsync(t.Platform, t.AppKey, cfg.Lang, cfg.Country, ct);
+            if (pub.Found && pub.StoreDate != null)
+            {
+                cur.StoreDate = pub.StoreDate;
+                cur.StoreDateVersion = pub.Live?.Version ?? "?";
+            }
+        }
+        catch { /* 비공개 앱·조회 실패는 무시 (이전 값 유지) */ }
+    }
+
+    /// <summary>
+    /// 공개 페이지 버전이 지금 버전과 같으면 그 날짜는 최신.
+    /// Play 는 '기기에 따라 다름'처럼 숫자 없는 버전도 있어서 그때도 맞는 것으로 봄
+    /// </summary>
+    public static bool PublicDateMatches(string? publicVersion, string? version) =>
+        publicVersion == version || publicVersion == null || !publicVersion.Any(char.IsDigit);
 
     /// <summary>
     /// 기본은 감지 시각. 공개 스토어의 업데이트 시각이 감지 시각과 N시간(기본 12) 이내로 차이 나면 그 시각을 사용.

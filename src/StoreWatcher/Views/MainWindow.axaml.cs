@@ -132,29 +132,45 @@ public partial class MainWindow : Window
             return;
         }
 
-        foreach (var group in StatusOrder.Groups(Cfg, A.State, Cfg.StatusSort))
+        // 같은 게임도 AOS - A, iOS - A 로 따로 보여줌 (날짜가 플랫폼마다 달라서)
+        foreach (var (t, last) in StatusOrder.Entries(Cfg, A.State, Cfg.StatusSort))
         {
             var body = new StackPanel { Spacing = 4 };
-            var title = new Grid { ColumnDefinitions = new("*,Auto") };
-            title.Children.Add(Text(group.Name, 15, weight: FontWeight.SemiBold));
-            if (group.LastUpdate is { } lu)
+            var title = new Grid { ColumnDefinitions = new("Auto,*,Auto") };
+            var tag = new TextBlock
             {
-                var when = Text($"최근 업데이트 {lu:yyyy-MM-dd}", 11, Brushes.Gray);
-                when.VerticalAlignment = VerticalAlignment.Center;
-                Grid.SetColumn(when, 1);
-                title.Children.Add(when);
-            }
+                Text = Messages.PlatformTag(t.Platform),
+                FontSize = 17,
+                FontWeight = FontWeight.Bold,
+                Foreground = new SolidColorBrush(Color.Parse(t.Platform == Platform.AppStore ? "#1F6FEB" : "#2E9E5B")),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            title.Children.Add(tag);
+            var name = Text($"- {t.Name}", 15, weight: FontWeight.SemiBold);
+            name.VerticalAlignment = VerticalAlignment.Center;
+            name.Margin = new(6, 0, 0, 0);
+            Grid.SetColumn(name, 1);
+            title.Children.Add(name);
+            var when = new TextBlock
+            {
+                Text = last is { } lu ? $"최근 업데이트 {lu:yyyy-MM-dd}" : "최근 업데이트 -",
+                FontSize = 13,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = last != null ? new SolidColorBrush(Color.Parse("#4A4A4A")) : Brushes.Gray,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(when, 2);
+            title.Children.Add(when);
             body.Children.Add(title);
-            foreach (var t in group.Targets)
-            {
-                var account = t.AccountId == null ? null : Cfg.Accounts.FirstOrDefault(a => a.Id == t.AccountId);
-                foreach (var track in Watcher.TracksFor(t, account)) body.Children.Add(StatusRow(t, track));
-            }
+
+            var account = t.AccountId == null ? null : Cfg.Accounts.FirstOrDefault(a => a.Id == t.AccountId);
+            var tracks = Watcher.TracksFor(t, account).ToList();
+            foreach (var track in tracks) body.Children.Add(StatusRow(t, track, showDate: tracks.Count > 1));
             StatusList.Children.Add(Card(body));
         }
     }
 
-    private Control StatusRow(WatchTarget t, string? track)
+    private Control StatusRow(WatchTarget t, string? track, bool showDate)
     {
         var key = Watcher.SnapshotKey(t, track);
         A.State.Snapshots.TryGetValue(key, out var snap);
@@ -163,7 +179,7 @@ public partial class MainWindow : Window
         var row = new WrapPanel { Orientation = Orientation.Horizontal };
         var label = track == Watcher.TestFlightTrack ? "TestFlight"
             : Messages.PlatformName(t.Platform) + (track != null && track != "production" ? $"/{track}" : "");
-        row.Children.Add(new TextBlock { Text = label, Width = 110, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(new TextBlock { Text = label, Width = 150, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
 
         void Add(Control c) { c.Margin = new(0, 0, 8, 0); row.Children.Add(c); }
 
@@ -179,9 +195,8 @@ public partial class MainWindow : Window
             var tf = track == Watcher.TestFlightTrack;
             if (snap.Live != null)
             {
-                var date = snap.StoreDate is { } d ? " · " + DateTimeOffset.FromUnixTimeSeconds(d).ToLocalTime().ToString("yyyy-MM-dd") : "";
                 var detail = tf && snap.Live.Detail != null ? $" · {snap.Live.Detail}" : "";
-                Add(Text($"{(tf ? "최신 빌드" : "공개")} {Rel(snap.Live)}{detail}{date}", color: Brushes.SeaGreen));
+                Add(Text($"{(tf ? "최신 빌드" : "공개")} {Rel(snap.Live)}{detail}", color: Brushes.SeaGreen));
             }
             else Add(Text(tf ? "사용할 수 있는 빌드 없음" : "공개된 버전 없음", color: Brushes.Gray));
 
@@ -190,12 +205,31 @@ public partial class MainWindow : Window
                     color: snap.Pending.State == ReleaseState.Rejected ? Brushes.OrangeRed : Brushes.DodgerBlue));
         }
 
+        // 조회가 막혀 대신 읽은 Play 공개 페이지가 다른(더 새) 버전이면 같이 보여줌
+        if (A.State.PublicInfo.TryGetValue(key, out var pub) && pub.Live?.Version is { } pv
+            && Watcher.CompareVersions(pv, snap?.Live?.Version) > 0)   // 기록보다 새 버전일 때만
+            Add(Text($"공개 페이지 기준 v{pv}", color: Brushes.Teal));
+
         // 오류여도 마지막으로 확인한 값은 보여주고, 오류는 짧게 덧붙임 (전체 내용은 툴팁)
         if (error != null && snap != null) Add(Text("⚠ " + ShortError(error), 11, Brushes.DarkOrange));
 
         if (A.Unseen.Contains(t.Key)) Add(Badge("NEW", Brushes.SeaGreen));
 
-        var wrap = new Border { Child = row, Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand) };
+        // 오른쪽 끝: 트랙이 여러 개일 때만 트랙별 최근 업데이트 날짜 (하나면 제목 줄 날짜와 같음)
+        var line = new Grid { ColumnDefinitions = new("*,Auto") };
+        row.VerticalAlignment = VerticalAlignment.Center;
+        line.Children.Add(row);
+        if (showDate)
+        {
+            var last = StatusOrder.LastUpdate(t, track, A.State);
+            var dateText = Text(last is { } ld ? ld.ToString("yyyy-MM-dd") : "-", 12, Brushes.Gray);
+            dateText.VerticalAlignment = VerticalAlignment.Center;
+            dateText.Margin = new(8, 0, 0, 0);
+            Grid.SetColumn(dateText, 1);
+            line.Children.Add(dateText);
+        }
+
+        var wrap = new Border { Child = line, Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand) };
         ToolTip.SetTip(wrap, t.AppKey + (snap?.ReleaseNotes is { Length: > 0 } n ? $"\n\n{n}" : "")
             + (error != null ? $"\n\n오류: {error}" : "") + "\n\n클릭: 스토어 페이지 열기");
         var url = snap?.Url;
@@ -678,6 +712,7 @@ public partial class MainWindow : Window
         SyncSkinBox();
         SkinBox.SelectionChanged += OnSkinChanged;
         SLogin.IsChecked = OsIntegration.IsLaunchAtLoginEnabled;
+        SLogin.IsCheckedChanged += OnLoginToggled;
         SDaily.IsChecked = Cfg.DailyCheck;
         SReview.IsChecked = Cfg.NotifyReviewChanges;
         STop.IsChecked = Cfg.AlwaysOnTop;
@@ -687,11 +722,31 @@ public partial class MainWindow : Window
         SSlack.Text = Cfg.SlackWebhookUrl;
     }
 
+    /// <summary>자동 실행 스위치는 저장 버튼 없이 바로 적용</summary>
+    private void OnLoginToggled(object? s, RoutedEventArgs e)
+    {
+        var on = SLogin.IsChecked == true;
+        if (on == OsIntegration.IsLaunchAtLoginEnabled) return;
+        try
+        {
+            OsIntegration.SetLaunchAtLogin(on);
+            SLoginMsg.Text = on
+                ? "켰어요. 다음에 컴퓨터를 켜고 로그인하면 같이 켜져요."
+                : "껐어요. 컴퓨터를 켜도 자동으로 켜지지 않아요.";
+        }
+        catch (Exception ex)
+        {
+            SLoginMsg.Text = $"바꾸지 못했어요: {ex.Message}";
+            SLogin.IsCheckedChanged -= OnLoginToggled;
+            SLogin.IsChecked = OsIntegration.IsLaunchAtLoginEnabled;
+            SLogin.IsCheckedChanged += OnLoginToggled;
+        }
+    }
+
     private void OnSaveSettingsClick(object? s, RoutedEventArgs e)
     {
         try
         {
-            OsIntegration.SetLaunchAtLogin(SLogin.IsChecked == true);
             Cfg.DailyCheck = SDaily.IsChecked == true;
             Cfg.NotifyReviewChanges = SReview.IsChecked == true;
             Cfg.AlwaysOnTop = STop.IsChecked == true;

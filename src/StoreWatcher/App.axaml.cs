@@ -79,6 +79,7 @@ public partial class App : Application
         }
 
         SetupTray();
+        OsIntegration.RepairLaunchAtLogin();
 
         // 켜둔 채 날짜가 바뀌거나(잠자기 후 등) 주기가 되면 자동 확인
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
@@ -104,8 +105,9 @@ public partial class App : Application
             CatNews.Add(new StoreEvent { Kind = EventKind.Approved, Platform = Platform.AppStore, AppName = "내 게임", Version = "1.2.3" });
             return;
         }
-        // 실행(= 로그인) 시 바로 확인
-        Dispatcher.UIThread.Post(async () => await CheckNowAsync(), DispatcherPriority.Background);
+        // 실행(= 로그인) 시 바로 확인. 방금 확인했으면 건너뜀 (다시 켤 때마다 조회 한도를 쓰지 않게)
+        if (Watcher.ShouldCheckOnLaunch(State.LastCheckedLocal, DateTime.Now))
+            Dispatcher.UIThread.Post(async () => await CheckNowAsync(), DispatcherPriority.Background);
     }
 
     private void SetupTray()

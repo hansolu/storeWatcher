@@ -157,7 +157,16 @@
             <TabItem x:Name="SettingsTab" Header="설정">
                 <ScrollViewer>
                     <StackPanel Spacing="8">
-                        <CheckBox x:Name="SLogin" Content="로그인 시 자동 실행" />
+                        <Border Background="#F6F1EC" CornerRadius="8" Padding="12,8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="로그인 시 자동 실행" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="SLoginMsg" FontSize="12" Foreground="#8A766E" TextWrapping="Wrap"
+                                               Text="컴퓨터를 켜고 로그인하면 StoreWatcher도 조용히 같이 켜져요." />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" x:Name="SLogin" OnContent="켜짐" OffContent="꺼짐" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
                         <CheckBox x:Name="SDaily" Content="켜둔 채 날짜가 바뀌면 자동 확인" />
                         <CheckBox x:Name="SReview" Content="심사 상태 변경(심사 중/승인/거절)도 알림" />
                         <CheckBox x:Name="STop" Content="창 항상 위" />

@@ -100,28 +100,58 @@ public static class OsIntegration
         }
     }
 
+    /// <summary>Mac: 실행 파일이 .app 안에 있으면 그 .app 경로 (없으면 null)</summary>
+    public static string? AppBundleOf(string exe)
+    {
+        var i = exe.IndexOf(".app/Contents/MacOS/", StringComparison.Ordinal);
+        return i < 0 ? null : exe[..(i + 4)];
+    }
+
+    /// <summary>Mac LaunchAgent 내용. .app 이면 더블클릭과 같은 방식(open)으로 띄움</summary>
+    public static string MacAgentXml(string exe)
+    {
+        var bundle = AppBundleOf(exe);
+        var args = bundle != null
+            ? new[] { "/usr/bin/open", "-g", bundle, "--args", BackgroundArg }   // -g: 앞으로 가져오지 않음
+            : new[] { exe, BackgroundArg };
+        var items = string.Join("\n", args.Select(a => $"        <string>{SecurityElement.Escape(a)}</string>"));
+        return $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+                <key>Label</key><string>{AppId}</string>
+                <key>ProgramArguments</key>
+                <array>
+            {items}
+                </array>
+                <key>RunAtLoad</key><true/>
+                <key>ProcessType</key><string>Interactive</string>
+            </dict>
+            </plist>
+            """;
+    }
+
+    /// <summary>등록된 자동 실행이 가리키는 앱 경로 (.app 또는 실행 파일). 못 찾으면 null</summary>
+    public static string? RegisteredTarget(string registration)
+    {
+        var quoted = System.Text.RegularExpressions.Regex.Match(registration, "^\"([^\"]+)\"");   // Windows: "경로" --background
+        if (quoted.Success) return quoted.Groups[1].Value;
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(registration, "<string>(/[^<]+)</string>"))
+        {
+            var v = m.Groups[1].Value.Replace("&amp;", "&").Replace("&lt;", "<").Replace("&gt;", ">").Replace("&quot;", "\"").Replace("&apos;", "'");
+            if (v != "/usr/bin/open") return v;
+        }
+        return null;
+    }
+
     public static void SetLaunchAtLogin(bool enable)
     {
         if (OperatingSystem.IsMacOS())
         {
             if (!enable) { if (File.Exists(MacAgentPath)) File.Delete(MacAgentPath); return; }
             Directory.CreateDirectory(Path.GetDirectoryName(MacAgentPath)!);
-            File.WriteAllText(MacAgentPath, $"""
-                <?xml version="1.0" encoding="UTF-8"?>
-                <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-                <plist version="1.0">
-                <dict>
-                    <key>Label</key><string>{AppId}</string>
-                    <key>ProgramArguments</key>
-                    <array>
-                        <string>{SecurityElement.Escape(ExePath)}</string>
-                        <string>{BackgroundArg}</string>
-                    </array>
-                    <key>RunAtLoad</key><true/>
-                    <key>ProcessType</key><string>Interactive</string>
-                </dict>
-                </plist>
-                """);
+            File.WriteAllText(MacAgentPath, MacAgentXml(ExePath));
         }
         else if (OperatingSystem.IsWindows())
         {
@@ -133,6 +163,28 @@ public static class OsIntegration
             Directory.CreateDirectory(Path.GetDirectoryName(LinuxAutostartPath)!);
             File.WriteAllText(LinuxAutostartPath,
                 $"[Desktop Entry]\nType=Application\nName=StoreWatcher\nExec=\"{ExePath}\" {BackgroundArg}\nX-GNOME-Autostart-enabled=true\n");
+        }
+    }
+
+    /// <summary>
+    /// 켜져 있는데 등록된 앱이 없어졌으면(폴더를 옮김 등) 지금 실행 중인 앱으로 다시 등록.
+    /// 등록된 앱이 그대로 있으면 건드리지 않음 (개발용 빌드를 띄워도 바뀌지 않게)
+    /// </summary>
+    public static void RepairLaunchAtLogin()
+    {
+        try
+        {
+            string? reg = null;
+            if (OperatingSystem.IsMacOS() && File.Exists(MacAgentPath)) reg = File.ReadAllText(MacAgentPath);
+            else if (OperatingSystem.IsWindows()) reg = WinGetRun();
+            if (reg == null) return;
+            var target = RegisteredTarget(reg);
+            if (target != null && (File.Exists(target) || Directory.Exists(target))) return;
+            SetLaunchAtLogin(true);
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"자동 실행 등록 확인 실패: {e.Message}");
         }
     }
 

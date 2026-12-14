@@ -73,6 +73,8 @@ public sealed class GooglePlayApi
 
     /// <summary>한도를 넘으면 이 시각까지는 요청하지 않음 (계속 두드려서 한도를 더 쓰지 않게)</summary>
     private DateTime _quotaUntil;
+    /// <summary>한도 대기 끝 시각 (UTC). 상태 파일에 저장해 다시 켜도 이어서 쉼</summary>
+    public DateTime QuotaUntil { get => _quotaUntil; set => _quotaUntil = value; }
     /// <summary>앱이 많아도 한꺼번에 몰아 보내지 않게</summary>
     private readonly SemaphoreSlim _concurrency = new(4, 4);
     public static readonly TimeSpan QuotaBackoff = TimeSpan.FromMinutes(30);

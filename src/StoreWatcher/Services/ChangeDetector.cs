@@ -64,6 +64,8 @@ public static class ChangeDetector
         if (p == null || !prev.Found) return true;
         if (p.Version != c.Version || p.Build != c.Build) return true;
         // 공개 스토어 모드: 빌드 번호를 모르니 업데이트 날짜로 판단
-        return c.Build == null && prev.StoreDate != null && cur.StoreDate != null && prev.StoreDate != cur.StoreDate;
+        // (계정 앱은 날짜를 공개 페이지에서 따로 가져오므로 날짜만 바뀐 건 업데이트가 아님)
+        return c.Build == null && cur.StoreDateVersion == null && prev.StoreDateVersion == null
+            && prev.StoreDate != null && cur.StoreDate != null && prev.StoreDate != cur.StoreDate;
     }
 }

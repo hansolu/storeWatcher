@@ -7,6 +7,9 @@ namespace StoreWatcher.Services;
 /// <summary>알림 문구, 보고 양식 채우기, Slack 전송</summary>
 public static class Messages
 {
+    /// <summary>현황 왼쪽에 크게 쓰는 짧은 표시: iOS / AOS</summary>
+    public static string PlatformTag(Platform p) => p == Platform.AppStore ? "iOS" : "AOS";
+
     public static string PlatformName(Platform p) => p == Platform.GooglePlay ? "Google Play" : "App Store";
 
     public static string KindName(EventKind k) => k switch

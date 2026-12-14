@@ -513,9 +513,9 @@ public class TeamConfigTests
         var a = new Account { Platform = Platform.AppStore, DisplayName = "회사 Apple", IssuerId = "57246542-96fe-1a63-e053-0824d011072a", KeyId = "2X9R4HXF34", WatchTestFlight = true };
         var cfg = new AppConfig { SlackWebhookUrl = "https://hooks.slack.com/secret" };
         cfg.Accounts.AddRange(new[] { g, a });
-        cfg.Targets.Add(new WatchTarget { Platform = Platform.GooglePlay, AppKey = "com.kigle.a", Name = "A", AccountId = g.Id });
-        cfg.Targets.Add(new WatchTarget { Platform = Platform.GooglePlay, AppKey = "com.kigle.off", Name = "꺼둔 앱", AccountId = g.Id, Enabled = false });
-        cfg.Targets.Add(new WatchTarget { Platform = Platform.AppStore, AppKey = "com.kigle.a", Name = "A", AccountId = a.Id, AppleAppId = "123" });
+        cfg.Targets.Add(new WatchTarget { Platform = Platform.GooglePlay, AppKey = "com.example.a", Name = "A", AccountId = g.Id });
+        cfg.Targets.Add(new WatchTarget { Platform = Platform.GooglePlay, AppKey = "com.example.off", Name = "꺼둔 앱", AccountId = g.Id, Enabled = false });
+        cfg.Targets.Add(new WatchTarget { Platform = Platform.AppStore, AppKey = "com.example.a", Name = "A", AccountId = a.Id, AppleAppId = "123" });
         cfg.Targets.Add(new WatchTarget { Platform = Platform.AppStore, AppKey = "com.other", Name = "공개", AccountId = null });
         cfg.Templates.Add(new MessageTemplate { Name = "팀 보고", Body = "{앱} {버전}" });
         return cfg;
@@ -569,7 +569,7 @@ public class TeamConfigTests
         var mine = new AppConfig();
         var myApple = new Account { Platform = Platform.AppStore, DisplayName = "내 Apple", IssuerId = src.Accounts[1].IssuerId, KeyId = src.Accounts[1].KeyId };
         mine.Accounts.Add(myApple);
-        mine.Targets.Add(new WatchTarget { Platform = Platform.AppStore, AppKey = "com.kigle.a", Name = "A", AccountId = myApple.Id, Enabled = false });
+        mine.Targets.Add(new WatchTarget { Platform = Platform.AppStore, AppKey = "com.example.a", Name = "A", AccountId = myApple.Id, Enabled = false });
 
         var stored = new Dictionary<string, string>();
         var r = TeamConfig.Merge(mine, bundle, (id, s) => stored[id] = s);
@@ -578,7 +578,7 @@ public class TeamConfigTests
         Assert.Equal(1, r.AccountsUpdated);  // Apple 은 같은 키 → 키만 갱신
         Assert.Equal(2, mine.Accounts.Count);
         Assert.Equal(3, r.TargetsAdded);     // Google 2개 + 공개 1개 (iOS A 는 이미 있음)
-        Assert.False(mine.Targets.Single(t => t.Platform == Platform.AppStore && t.AppKey == "com.kigle.a").Enabled); // 내가 끈 건 그대로
+        Assert.False(mine.Targets.Single(t => t.Platform == Platform.AppStore && t.AppKey == "com.example.a").Enabled); // 내가 끈 건 그대로
         Assert.All(mine.Targets.Where(t => t.Platform == Platform.GooglePlay), t => Assert.False(t.Enabled)); // 새로 받은 앱은 꺼진 채로
 
         var newGoogle = mine.Accounts.Single(a => a.Platform == Platform.GooglePlay);

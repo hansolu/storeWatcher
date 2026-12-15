@@ -70,11 +70,13 @@ public partial class CatWindow : Window
         {
             _anchor = LoadAnchor();
             Reposition();
+            Screens.Changed += OnScreensChanged;
             _timer.Start();
         };
         Closed += (_, _) =>
         {
             _timer.Stop();
+            Screens.Changed -= OnScreensChanged;
             A.Changed -= OnAppChanged;
         };
         A.Changed += OnAppChanged;
@@ -84,13 +86,40 @@ public partial class CatWindow : Window
 
     private PixelPoint LoadAnchor()
     {
+        _awayFromHome = false;
         var cfg = A.Config;
         if (cfg.CatX is { } x && cfg.CatY is { } y)
         {
             var p = new PixelPoint(x, y);
-            if (Screens.All.Any(s => s.WorkingArea.Contains(new PixelPoint(x, y - 1)))) return p;
+            if (OnSomeScreen(p)) return p;
+            _awayFromHome = true; // 저장된 자리가 있던 화면이 지금 없음
         }
         return DefaultAnchor();
+    }
+
+    private bool OnSomeScreen(PixelPoint p) =>
+        Screens.All.Any(s => s.WorkingArea.Contains(new PixelPoint(p.X, p.Y - 1)));
+
+    // 저장된 자리 대신 기본 자리에 와 있는지 (모니터를 다시 꽂으면 원래 자리로 돌아가려고)
+    private bool _awayFromHome;
+
+    private void OnScreensChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(KeepOnScreen);
+
+    /// <summary>
+    /// 켜져 있는 동안 모니터를 빼거나 배치를 바꾸면 고양이가 화면 밖에 남는다.
+    /// 그럴 땐 주 화면으로 데려오고, 원래 화면이 돌아오면 저장된 자리로 보낸다. 저장된 자리는 건드리지 않음.
+    /// </summary>
+    private void KeepOnScreen()
+    {
+        if (_pressed || !IsVisible) return;
+        if (!OnSomeScreen(_anchor) || _awayFromHome)
+        {
+            var home = LoadAnchor();
+            if (home == _anchor) return;
+            StopWalk(goHome: false);
+            _anchor = home;
+            Reposition();
+        }
     }
 
     private PixelPoint DefaultAnchor()
@@ -110,6 +139,7 @@ public partial class CatWindow : Window
 
     private void SaveAnchor()
     {
+        _awayFromHome = false;
         A.Config.CatX = _anchor.X;
         A.Config.CatY = _anchor.Y;
         Storage.Save(A.Config);
@@ -401,6 +431,8 @@ public partial class CatWindow : Window
     private void Animate()
     {
         _tick++;
+        // 화면 변경 알림을 놓쳐도 5초마다 한 번 화면 안에 있는지 확인
+        if (_tick % 50 == 0) KeepOnScreen();
 
         if (Bubble.IsVisible && !Bubble.IsPointerOver && !CatArea.IsPointerOver &&
             DateTime.Now - _bubbleOpenedAt > BubbleTimeout)

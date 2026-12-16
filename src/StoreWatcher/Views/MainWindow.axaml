@@ -45,7 +45,7 @@
                 <ScrollViewer>
                     <StackPanel Spacing="6">
                         <TextBlock Classes="hint"
-                                   Text="기다리는 업데이트에 변경사항을 남겨두면, 스토어에 올라갔다는 알림에 함께 와요. 여러 앱·스토어를 묶으면 모두 올라갔을 때 보고문이 완성돼요." />
+                                   Text="기다리는 업데이트에 변경사항을 남겨두면 내부 테스트·TestFlight·정식 출시 알림에 모두 함께 와요. 정식 출시되면 예약이 끝나고, 여러 앱·스토어를 묶으면 모두 정식 출시됐을 때 보고문이 완성돼요." />
                         <Border Classes="card">
                             <StackPanel Spacing="6">
                                 <TextBlock Text="대상 앱" FontWeight="SemiBold" />
@@ -53,7 +53,7 @@
                                 <Grid ColumnDefinitions="*,8,*">
                                     <TextBox x:Name="ResVersionBox" Watermark="버전 (선택, 예: 1.2.3)" />
                                     <ComboBox x:Name="ResTriggerBox" Grid.Column="2" HorizontalAlignment="Stretch" SelectedIndex="0">
-                                        <ComboBoxItem Content="스토어에 공개되면" />
+                                        <ComboBoxItem Content="새 버전이 올라오면 (내부 테스트·TestFlight·정식)" />
                                         <ComboBoxItem Content="심사 단계 포함 모든 변경" />
                                     </ComboBox>
                                 </Grid>
@@ -181,6 +181,11 @@
                             <TextBox x:Name="SLang" Width="60" />
                         </StackPanel>
                         <TextBlock Classes="h2" Text="Slack 전달 (선택)" />
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Classes="hint" VerticalAlignment="Center"
+                                       Text="알림을 Slack 채널로도 받을 수 있어요. 웹훅 주소가 없다면 연결 도우미를 따라 하세요. 앱 만들기부터 테스트 전송까지 한 단계씩 안내해요." />
+                            <Button Grid.Column="1" Content="연결 도우미" Margin="8,0,0,0" Click="OnSlackGuideClick" />
+                        </Grid>
                         <TextBox x:Name="SSlack" Watermark="Incoming Webhook URL (https://hooks.slack.com/…)" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button Content="설정 저장" Classes="accent" Click="OnSaveSettingsClick" />

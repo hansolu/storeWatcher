@@ -324,7 +324,9 @@ public static class Watcher
             var key = $"{e.Platform}:{e.AppKey}";
             foreach (var r in cfg.Reservations.Where(r => r.TargetKeys.Contains(key) && !r.FiredKeys.Contains(key)).ToList())
             {
-                if (r.Trigger == ReservationTrigger.Published && !e.IsPublished) continue;
+                // 새 버전·빌드(내부 테스트·TestFlight·정식)는 언제나, 심사 상태 변경은 '모든 변경' 예약만
+                var newBuild = e.IsPublished || e.Kind == EventKind.TestBuild;
+                if (r.Trigger == ReservationTrigger.Published && !newBuild) continue;
                 if (!string.IsNullOrWhiteSpace(r.ExpectedVersion) && Norm(r.ExpectedVersion) != Norm(e.Version)) continue;
 
                 // 공통 메모 + 스토어별 메모
@@ -336,8 +338,9 @@ public static class Watcher
                 r.FiredLog.Add($"{DateTime.Now:MM/dd HH:mm} {e.AppName} {Messages.OsName(e.Platform)}{Messages.TrackSuffix(e.Track)} {Messages.KindName(e)} {e.Version}" +
                                (e.Build != null ? $" ({e.Build})" : ""));
 
-                // '모든 변경' 예약은 심사 단계마다 메모만 붙이고, 공개됐을 때 결과 기록
-                if (!e.IsPublished) continue;
+                // 내부 테스트·TestFlight·심사 단계에는 메모만 붙이고 예약은 그대로 둔다.
+                // 정식 출시(스토어 공개)됐을 때 결과를 기록하고 그 대상은 끝.
+                if (!IsStoreRelease(e)) continue;
                 r.FiredKeys.Add(key);
                 r.Hits.Add(new ReservationHit
                 {
@@ -362,6 +365,10 @@ public static class Watcher
             }
         }
     }
+
+    /// <summary>스토어에 정식으로 공개된 변경인지 (내부·비공개·오픈 테스트, TestFlight 제외)</summary>
+    public static bool IsStoreRelease(StoreEvent e) =>
+        e.IsPublished && (string.IsNullOrEmpty(e.Track) || e.Track == "production");
 
     private static string DescribeKey(AppConfig cfg, string key)
     {

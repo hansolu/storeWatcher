@@ -16,6 +16,8 @@ public static class SetupHelp
     public const string GcpServiceAccounts = "https://console.cloud.google.com/iam-admin/serviceaccounts";
     public const string PlayConsole = "https://play.google.com/console";
     public const string AscApiKeys = "https://appstoreconnect.apple.com/access/integrations/api";
+    public const string SlackNewApp = "https://api.slack.com/apps?new_app=1";
+    public const string SlackApps = "https://api.slack.com/apps";
 
     public static readonly (string Track, string Label)[] GoogleTracks =
     {
@@ -46,6 +48,15 @@ public static class SetupHelp
         return m.Success ? m.Groups[1].Value.ToUpperInvariant() : null;
     }
 
+    /// <summary>Slack Incoming Webhook 주소인지 (https://hooks.slack.com/services/T…/B…/…)</summary>
+    public static bool IsSlackWebhook(string? s)
+    {
+        if (!Uri.TryCreate(s?.Trim(), UriKind.Absolute, out var u)) return false;
+        if (u.Scheme != Uri.UriSchemeHttps || !u.Host.Equals("hooks.slack.com", StringComparison.OrdinalIgnoreCase)) return false;
+        var parts = u.AbsolutePath.Trim('/').Split('/');
+        return parts.Length == 4 && parts[0] == "services" && parts.Skip(1).All(x => x.Length > 0);
+    }
+
     // ───────────── 관리자에게 보낼 부탁 문구 ─────────────
 
     public static string GooglePlayInviteRequest(string serviceAccountEmail) =>
@@ -66,6 +77,14 @@ public static class SetupHelp
 
         필요한 것: Issuer ID, Key ID, 다운로드한 .p8 파일
         (.p8 파일은 한 번만 받을 수 있고 비밀번호와 같으니 메신저 공개 채널 말고 안전하게 전달해 주세요.)
+        """;
+
+    public const string SlackInstallRequest =
+        """
+        안녕하세요. 앱 출시·업데이트 알림 도구(StoreWatcher)의 알림을 Slack 채널로 받으려고 해요.
+        제가 만든 'StoreWatcher' Slack 앱의 설치 요청(Incoming Webhook)을 승인해 주실 수 있을까요?
+
+        하는 일: 정해 둔 채널 하나에 스토어 변경 알림 메시지만 보내요. (메시지를 읽거나 다른 채널에 접근하지 않아요)
         """;
 
     // ───────────── 오류 설명 ─────────────
@@ -101,6 +120,24 @@ public static class SetupHelp
                 return ".p8 파일이 올바르지 않아요. App Store Connect에서 받은 AuthKey_….p8 파일을 그대로 선택하세요.";
         }
         return null;
+    }
+
+    /// <summary>Slack 웹훅 전송 실패를 '무엇을 하면 되는지'로 설명</summary>
+    public static string ExplainSlack(Exception ex)
+    {
+        var msg = ex.Message;
+        var status = (ex as HttpRequestException)?.StatusCode;
+        if (ex is HttpRequestException { StatusCode: null } || ex is TaskCanceledException)
+            return "인터넷 연결을 확인한 뒤 다시 시도하세요. (회사 방화벽·VPN이 막고 있을 수도 있어요)";
+        if (Has(msg, "channel_is_archived") || status == HttpStatusCode.Gone)
+            return "웹훅이 연결된 채널이 보관(Archive)됐어요. 다른 채널로 웹훅을 새로 만들어 주소를 바꿔 넣으세요.";
+        if (Has(msg, "channel_not_found"))
+            return "웹훅이 연결된 채널을 찾을 수 없어요. 채널이 지워졌다면 웹훅을 새로 만들어 주소를 바꿔 넣으세요.";
+        if (Has(msg, "action_prohibited"))
+            return "워크스페이스 관리자가 이 웹훅 사용을 막았어요. 관리자에게 StoreWatcher 앱 허용을 부탁하세요.";
+        if (Has(msg, "invalid_token", "no_service", "no_team", "no_active_hooks") || status is HttpStatusCode.NotFound or HttpStatusCode.Forbidden)
+            return "이 주소의 웹훅을 찾을 수 없어요. 주소를 끝까지 복사했는지 확인하세요. 웹훅이나 앱을 지웠다면 3단계에서 웹훅을 새로 만들어야 해요.";
+        return $"보내지 못했어요: {msg}";
     }
 
     private static bool Has(string s, params string[] keys) =>

@@ -211,9 +211,9 @@ public class DateRuleTests
 
 public class ReservationTests
 {
-    private static StoreEvent Ev(EventKind kind, string version, Platform p = Platform.GooglePlay, string app = "com.test.game", string name = "테스트게임") => new()
+    private static StoreEvent Ev(EventKind kind, string version, Platform p = Platform.GooglePlay, string app = "com.test.game", string name = "테스트게임", string? track = null) => new()
     {
-        Kind = kind, Platform = p, AppKey = app, AppName = name, Version = version, Build = "77",
+        Kind = kind, Platform = p, AppKey = app, AppName = name, Version = version, Build = "77", Track = track,
         Date = new DateTime(2026, 12, 9, 10, 0, 0),
     };
 
@@ -267,13 +267,39 @@ public class ReservationTests
     }
 
     [Fact]
-    public void 공개시_예약은_TestFlight_빌드에_발동안함()
+    public void TestFlight_빌드에도_메모를_붙이고_예약은_정식출시까지_남는다()
     {
         var cfg = Cfg(ReservationTrigger.Published);
-        var e = Ev(EventKind.TestBuild, "1.2.0", Platform.AppStore);
-        Watcher.ApplyReservations(cfg, new() { e });
-        Assert.Null(e.Memo);
+        var tf = Ev(EventKind.TestBuild, "1.2.0", Platform.AppStore, track: Watcher.TestFlightTrack);
+        Watcher.ApplyReservations(cfg, new() { tf });
+        Assert.Equal("신규 스테이지 추가", tf.Memo);
         Assert.Empty(cfg.Reservations[0].FiredKeys);
+        Assert.Empty(cfg.Reservations[0].Hits);
+    }
+
+    [Fact]
+    public void 내부테스트_업데이트에도_메모를_붙이고_정식출시때_완료된다()
+    {
+        var cfg = Cfg(ReservationTrigger.Published, "1.2.0");
+        var internal1 = Ev(EventKind.Updated, "1.2.0", track: "internal");
+        var internal2 = Ev(EventKind.Updated, "1.2.0", track: "internal");
+        Watcher.ApplyReservations(cfg, new() { internal1 });
+        Watcher.ApplyReservations(cfg, new() { internal2 });
+        Assert.Equal("신규 스테이지 추가", internal1.Memo);
+        Assert.Equal("신규 스테이지 추가", internal2.Memo); // 빌드를 다시 올려도 계속 붙음
+        Assert.Empty(cfg.Reservations[0].FiredKeys);
+
+        var aos = Ev(EventKind.Updated, "1.2.0", track: "production");
+        var ios = Ev(EventKind.Updated, "1.2.0", Platform.AppStore);
+        Watcher.ApplyReservations(cfg, new() { aos, ios });
+        Assert.Equal("신규 스테이지 추가", aos.Memo);
+        Assert.True(cfg.Reservations[0].Done);
+        Assert.Equal(2, ios.Reports.Count);
+
+        // 정식 출시 뒤에는 더 붙지 않음
+        var later = Ev(EventKind.Updated, "1.2.0", track: "internal");
+        Watcher.ApplyReservations(cfg, new() { later });
+        Assert.Null(later.Memo);
     }
 
     [Fact]
@@ -455,6 +481,25 @@ public class AuthTests
 
 public class SetupHelpTests
 {
+    [Theory]
+    [InlineData("https://hooks.slack.com/services/T000/B000/XXXX", true)]
+    [InlineData("  https://hooks.slack.com/services/T000/B000/XXXX  ", true)]
+    [InlineData("http://hooks.slack.com/services/T000/B000/XXXX", false)]
+    [InlineData("https://hooks.slack.com/services/T000/B000", false)]
+    [InlineData("https://hooks.slack.com/triggers/T000/123/abc", false)]
+    [InlineData("https://example.com/services/T000/B000/XXXX", false)]
+    [InlineData("", false)]
+    public void 슬랙_웹훅_주소_모양(string url, bool ok) => Assert.Equal(ok, SetupHelp.IsSlackWebhook(url));
+
+    [Fact]
+    public void 슬랙_오류를_할일로_설명()
+    {
+        var gone = new HttpRequestException("Slack 전송 실패 (404): no_service", null, System.Net.HttpStatusCode.NotFound);
+        Assert.Contains("웹훅을 새로 만들어야", SetupHelp.ExplainSlack(gone));
+        var archived = new HttpRequestException("Slack 전송 실패 (410): channel_is_archived", null, System.Net.HttpStatusCode.Gone);
+        Assert.Contains("보관", SetupHelp.ExplainSlack(archived));
+    }
+
     [Theory]
     [InlineData("storewatcher", true)]
     [InlineData("store-watcher-01", true)]

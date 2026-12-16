@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform;
@@ -46,12 +47,20 @@ public class SetupGuideWindow : Window
     private string? _resultText;
     private IBrush? _resultColor;
 
-    public SetupGuideWindow(Platform platform)
+    public SetupGuideWindow(Platform platform) : this(platform, slack: false) { }
+
+    /// <summary>Slack 웹훅 주소 등록 도우미</summary>
+    public static SetupGuideWindow ForSlack() => new(Platform.GooglePlay, slack: true);
+
+    /// <summary>Slack 도우미에서 테스트에 성공해 저장한 주소 (없으면 null)</summary>
+    public string? SavedSlackUrl { get; private set; }
+
+    private SetupGuideWindow(Platform platform, bool slack)
     {
         _platform = platform;
-        _steps = platform == Platform.GooglePlay ? GoogleSteps() : AppleSteps();
+        _steps = slack ? SlackSteps() : platform == Platform.GooglePlay ? GoogleSteps() : AppleSteps();
 
-        Title = platform == Platform.GooglePlay ? "Google Play 연결 도우미" : "App Store 연결 도우미";
+        Title = slack ? "Slack 연결 도우미" : platform == Platform.GooglePlay ? "Google Play 연결 도우미" : "App Store 연결 도우미";
         Width = 540; Height = 640; MinWidth = 440; MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://StoreWatcher/Assets/app.png")));
@@ -327,6 +336,113 @@ public class SetupGuideWindow : Window
             ShowToast("AuthKey_….p8 파일이 아니에요. App Store Connect에서 받은 파일을 그대로 선택하세요.", Warn);
         }
         Rebuild();
+    }
+
+    // ═════════════ Slack ═════════════
+
+    private string _slackUrl = "";
+
+    private List<Step> SlackSteps() => new()
+    {
+        new("시작하기 전에", () => Panel(
+            P("Slack 채널에 '웹훅 주소'를 하나 만들어 넣으면, 고양이가 알려주는 스토어 변경 소식이 그 채널에도 같이 와요. 3분쯤 걸려요."),
+            H("필요한 것"),
+            Bullet("알림을 받을 Slack 채널 (나만 보려면 나 혼자 있는 비공개 채널을 만들어도 돼요)"),
+            Bullet("Slack에 로그인된 브라우저"),
+            Note("회사 워크스페이스는 앱 설치에 관리자 승인이 필요할 수 있어요. 그럴 땐 3단계에서 승인 요청을 보내고, 승인되면 이어서 하면 돼요."),
+            H("이미 웹훅 주소가 있다면"),
+            P("4단계로 바로 가서 붙여 넣으면 돼요."),
+            H("주의"),
+            P("웹훅 주소를 아는 사람은 누구나 그 채널에 글을 올릴 수 있어요. 공개 채널이나 저장소에 올리지 마세요. 팀 설정 파일에도 들어가지 않아서 각자 넣어야 해요.", small: true))),
+
+        new("Slack 앱 만들기", () => Panel(
+            LinkButton("Slack 앱 만들기 페이지 열기", SetupHelp.SlackNewApp),
+            Numbered(1, "'Create an app' 창에서 'From scratch'를 고르세요."),
+            Numbered(2, "App Name에 StoreWatcher를 넣고, 알림을 받을 워크스페이스를 고른 뒤 'Create App'을 누르세요."),
+            CopyRow("앱 이름", "StoreWatcher"),
+            P("로그인 화면이 나오면 알림을 받을 Slack 계정으로 로그인하세요.", small: true),
+            Note("전에 만든 StoreWatcher 앱이 있으면 새로 만들지 말고 앱 목록에서 그 앱을 열어 다음 단계로 가세요."),
+            LinkButton("내 Slack 앱 목록 열기", SetupHelp.SlackApps))),
+
+        new("웹훅 켜고 채널 고르기", () => Panel(
+            Numbered(1, "왼쪽 메뉴 Features 아래 'Incoming Webhooks'를 누르세요."),
+            Numbered(2, "오른쪽 위 'Activate Incoming Webhooks' 스위치를 On으로 켜세요."),
+            Numbered(3, "페이지 맨 아래 'Add New Webhook'을 누르세요."),
+            Numbered(4, "알림을 받을 채널을 고르고 '허용(Allow)'을 누르세요."),
+            Numbered(5, "표에 새로 생긴 Webhook URL 옆 'Copy'를 누르세요. https://hooks.slack.com/services/ 로 시작해요."),
+            Note("'Request to Install'(설치 요청)이 보이면 관리자 승인이 필요한 워크스페이스예요. 요청을 보내고, 승인 알림이 오면 이 페이지로 돌아와 3~5번을 하면 돼요. 아래 문구를 관리자에게 같이 보내면 빨라요."),
+            CopyBox(SetupHelp.SlackInstallRequest, "부탁 문구"))),
+
+        new("주소 넣고 테스트", SlackConnectStep),
+    };
+
+    private Control SlackConnectStep()
+    {
+        var box = new TextBox { Text = _slackUrl, Watermark = "https://hooks.slack.com/services/…", FontFamily = new FontFamily("Menlo, Consolas, monospace") };
+        var check = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        void Validate()
+        {
+            var t = _slackUrl.Trim();
+            check.Text = t.Length == 0 ? "" : SetupHelp.IsSlackWebhook(t) ? "✓ 웹훅 주소 모양이 맞아요" : "https://hooks.slack.com/services/ 로 시작하는 주소 전체를 붙여 넣어 주세요.";
+            check.Foreground = SetupHelp.IsSlackWebhook(t) ? Ok : Warn;
+        }
+        box.TextChanged += (_, _) => { _slackUrl = box.Text ?? ""; _connected = false; Validate(); };
+        Validate();
+
+        var paste = new Button { Content = "클립보드에서 붙여넣기", HorizontalAlignment = HorizontalAlignment.Left };
+        paste.Click += async (_, _) =>
+        {
+            if (Clipboard == null) return;
+            var text = await Clipboard.TryGetTextAsync();
+            if (!string.IsNullOrWhiteSpace(text)) box.Text = text.Trim();
+        };
+
+        var send = new Button
+        {
+            Content = _connecting ? "보내는 중…" : _connected ? "연결됨 ✓" : "테스트 메시지 보내고 저장",
+            Classes = { "accent" },
+            IsEnabled = !_connecting && !_connected,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, 8, 0, 0),
+        };
+        send.Click += async (_, _) =>
+        {
+            var url = _slackUrl.Trim();
+            if (!SetupHelp.IsSlackWebhook(url))
+            {
+                SetResult("https://hooks.slack.com/services/ 로 시작하는 주소 전체를 붙여 넣어 주세요.", Warn);
+                return;
+            }
+            _connecting = true;
+            SetResult("Slack에 테스트 메시지를 보내는 중…", null);
+            try
+            {
+                await Messages.PostSlackAsync(url, ":white_check_mark: StoreWatcher 연결 테스트\n앞으로 스토어 변경 소식이 이 채널로 와요.");
+                App.Instance.Config.SlackWebhookUrl = url;
+                App.Instance.SaveConfig();
+                SavedSlackUrl = url;
+                _connected = true;
+                SetResult("연결됐어요! 채널에 테스트 메시지가 왔는지 확인하세요. 이제 출시·업데이트·심사 소식이 이 채널로도 와요. 이 창을 닫으면 끝이에요.", Ok);
+            }
+            catch (Exception ex)
+            {
+                SetResult(SetupHelp.ExplainSlack(ex), Warn);
+            }
+            finally
+            {
+                _connecting = false;
+                Rebuild();
+            }
+        };
+
+        var panel = Panel(
+            P("3단계에서 복사한 Webhook URL을 붙여 넣고 테스트를 누르세요. 채널에 테스트 메시지가 가면 저장돼요."),
+            box, check, paste, send);
+        if (!string.IsNullOrWhiteSpace(App.Instance.Config.SlackWebhookUrl) && !_connected)
+            panel.Children.Add(P("지금 저장된 Slack 주소가 있어요. 새 주소로 테스트에 성공하면 바뀌어요.", small: true));
+        if (_resultText != null)
+            panel.Children.Add(new Border { Classes = { "card" }, Child = ResultText() });
+        return panel;
     }
 
     // ═════════════ 연결 ═════════════

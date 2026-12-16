@@ -351,7 +351,7 @@ public partial class MainWindow : Window
             var body = new StackPanel { Spacing = 3 };
             var head = new Grid { ColumnDefinitions = new("*,Auto") };
             var title = r.TargetName + (r.ExpectedVersion != null ? $" · v{r.ExpectedVersion}" : "") +
-                        (r.Trigger == ReservationTrigger.AnyChange ? " · 모든 변경" : " · 공개 시");
+                        (r.Trigger == ReservationTrigger.AnyChange ? " · 심사 포함 모든 변경" : " · 새 버전마다");
             head.Children.Add(Text(title, 13, weight: FontWeight.SemiBold));
             var del = SmallButton("삭제", () => { Cfg.Reservations.Remove(r); A.SaveConfig(); });
             Grid.SetColumn(del, 1);
@@ -766,9 +766,27 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnSlackGuideClick(object? s, RoutedEventArgs e)
+    {
+        var w = SetupGuideWindow.ForSlack();
+        w.Closed += (_, _) =>
+        {
+            if (w.SavedSlackUrl == null) return;
+            SSlack.Text = w.SavedSlackUrl;
+            SettingsMsg.Foreground = Brushes.SeaGreen;
+            SettingsMsg.Text = "Slack 연결됨. 이제 알림이 Slack 채널로도 가요.";
+        };
+        w.Show(this);
+    }
+
     private async void OnSlackTestClick(object? s, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(SSlack.Text)) return;
+        if (string.IsNullOrWhiteSpace(SSlack.Text))
+        {
+            SettingsMsg.Foreground = Brushes.OrangeRed;
+            SettingsMsg.Text = "Slack 주소가 비어 있어요. 주소가 없다면 'Slack 연결 도우미'를 눌러 보세요.";
+            return;
+        }
         try
         {
             await Messages.PostSlackAsync(SSlack.Text.Trim(), ":white_check_mark: StoreWatcher 연결 테스트");
@@ -778,7 +796,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             SettingsMsg.Foreground = Brushes.OrangeRed;
-            SettingsMsg.Text = ex.Message;
+            SettingsMsg.Text = SetupHelp.ExplainSlack(ex);
         }
     }
 

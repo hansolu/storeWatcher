@@ -70,6 +70,9 @@ public partial class CatWindow : Window
         {
             _anchor = LoadAnchor();
             Reposition();
+            // macOS는 창 크기가 정해지기 전에 옮기면 창 높이만큼 위에 놓인다.
+            // 크기가 자리 잡은 뒤 한 번 더 맞춰서, 말풍선을 열 때 고양이가 내려가 보이지 않게 한다.
+            DispatcherTimer.RunOnce(Reposition, TimeSpan.FromMilliseconds(300));
             Screens.Changed += OnScreensChanged;
             _timer.Start();
         };

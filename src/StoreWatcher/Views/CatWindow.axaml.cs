@@ -334,6 +334,9 @@ public partial class CatWindow : Window
                 if (!string.IsNullOrWhiteSpace(e.Memo)) Line(e.Memo!, dim: true);
             }
             if (news.Count > 4) Line($"외 {news.Count - 4}개 더 있어요", dim: true, top: 4);
+            // 말풍선에 다 못 보여줘도 복사는 전부 (메모·보고문 포함)
+            CopyButton("전체 복사", Messages.FullText(news));
+            if (news.Any(e => e.Reports.Count > 0)) CopyButton("보고문 복사", Messages.ReportsText(news));
             ButtonFor("자세히 보기", () => { CloseBubble(); A.ShowWindow(); });
         }
         else if (A.IsChecking)
@@ -365,11 +368,27 @@ public partial class CatWindow : Window
         });
     }
 
-    private void ButtonFor(string text, Action onClick)
+    private Button ButtonFor(string text, Action onClick)
     {
-        var b = new Button { Content = text, Classes = { "bubble" } };
+        var b = new Button { Content = text, Classes = { "bubble" }, Margin = new Thickness(0, 2, 6, 2) };
         b.Click += (_, _) => { _lastTouch = DateTime.Now; onClick(); };
         BubbleButtons.Children.Add(b);
+        return b;
+    }
+
+    /// <summary>누르면 text 를 클립보드에 넣고 잠깐 "복사됨 ✓" 으로 바뀌는 버튼</summary>
+    private void CopyButton(string label, string text)
+    {
+        Button? b = null;
+        b = ButtonFor(label, async () =>
+        {
+            if (Clipboard == null) return;
+            await Clipboard.SetTextAsync(text);
+            _bubbleOpenedAt = DateTime.Now; // 복사하고 바로 닫히지 않게
+            b!.Content = "복사됨 ✓";
+            await Task.Delay(1500);
+            b.Content = label;
+        });
     }
 
     // ═════════════ 애니메이션 (100ms 마다) ═════════════

@@ -33,7 +33,7 @@
                     Padding="12,9" MaxWidth="280" MinWidth="150">
                 <StackPanel Spacing="6">
                     <StackPanel x:Name="BubbleBody" Spacing="3" />
-                    <StackPanel x:Name="BubbleButtons" Orientation="Horizontal" Spacing="6" />
+                    <WrapPanel x:Name="BubbleButtons" Orientation="Horizontal" />
                 </StackPanel>
             </Border>
             <!-- 말풍선 꼬리 (고양이 머리 쪽을 가리킴) -->

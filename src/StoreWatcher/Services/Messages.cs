@@ -80,6 +80,22 @@ public static class Messages
         return sb.ToString();
     }
 
+    /// <summary>알림 전체를 붙여넣기 좋은 글로 (제목·본문·링크·완성된 보고문). 여러 건은 빈 줄로 나눔</summary>
+    public static string FullText(IEnumerable<StoreEvent> events) =>
+        string.Join("\n\n", events.Select(e =>
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine(Title(e));
+            sb.Append(Body(e));
+            if (e.Url != null) sb.Append($"\n{e.Url}");
+            foreach (var r in e.Reports) sb.Append($"\n\n[{r.TemplateName}]\n{r.Text.TrimEnd()}");
+            return sb.ToString();
+        }));
+
+    /// <summary>완성된 보고문만 (여러 개면 빈 줄로 나눔)</summary>
+    public static string ReportsText(IEnumerable<StoreEvent> events) =>
+        string.Join("\n\n", events.SelectMany(e => e.Reports).Select(r => r.Text.TrimEnd()));
+
     public static string DateText(StoreEvent e) =>
         e.Date.ToString("yyyy-MM-dd HH:mm") + (e.DateFromStore ? "" : " (감지 시각)");
 

@@ -329,6 +329,27 @@ public class ReservationTests
     }
 
     [Fact]
+    public void 전체_복사에_제목_본문_메모_보고문이_모두_들어간다()
+    {
+        var cfg = Cfg(ReservationTrigger.Published);
+        var aos = Ev(EventKind.Updated, "1.2.0");
+        var ios = Ev(EventKind.Updated, "1.2.0", Platform.AppStore);
+        Watcher.ApplyReservations(cfg, new() { aos });
+        Watcher.ApplyReservations(cfg, new() { ios });
+
+        var all = Messages.FullText(new[] { aos, ios });
+        Assert.Contains("[업데이트] 테스트게임 · Google Play", all);
+        Assert.Contains("[업데이트] 테스트게임 · App Store", all);
+        Assert.Contains("📝 신규 스테이지 추가", all);
+        Assert.Contains("⏳ 아직 대기", all);
+        Assert.Contains("[보고A]\n[테스트게임]\nAOS 1.2.0(77) 2026-12-09", all);
+        Assert.Contains("[보고B]\n테스트게임 완료", all);
+
+        Assert.Equal("[테스트게임]\nAOS 1.2.0(77) 2026-12-09\niOS 1.2.0(77) 2026-12-09\n* 신규 스테이지 추가\n\n테스트게임 완료",
+            Messages.ReportsText(new[] { aos, ios }));
+    }
+
+    [Fact]
     public void 알림_본문에_종류_플랫폼_날짜_버전_빌드가_있다()
     {
         var e = Ev(EventKind.Updated, "1.2.0");

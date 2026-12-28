@@ -328,6 +328,30 @@ public class ReservationTests
         Assert.NotNull(ok.Memo);
     }
 
+    [Theory]
+    [InlineData(null, "1.0.5", "30", true)]
+    [InlineData("1.0.5", "1.0.5", "30", true)]
+    [InlineData("1.0.5(30)", "1.0.5", "30", true)]
+    [InlineData(" v1.0.5 ( 30 ) ", "1.0.5", "30", true)]
+    [InlineData("1.0.5(30)", "1.0.5", "29", false)]
+    [InlineData("1.0.5(30)", "1.0.4", "30", false)]
+    [InlineData("1.0.5(30)", "1.0.5", null, true)] // 공개 페이지는 빌드를 알려주지 않음
+    public void 예약_버전에_빌드까지_적을_수_있다(string? expected, string version, string? build, bool ok) =>
+        Assert.Equal(ok, Watcher.MatchesVersion(expected, version, build));
+
+    [Fact]
+    public void 메모_없는_예약도_정식출시때_보고문을_채운다()
+    {
+        var cfg = Cfg(ReservationTrigger.Published, "1.2.0(77)");
+        cfg.Reservations[0].Memo = "";
+        cfg.Reservations[0].TargetKeys.Remove("AppStore:com.test.game");
+        var e = Ev(EventKind.Updated, "1.2.0");
+        Watcher.ApplyReservations(cfg, new() { e });
+        Assert.Null(e.Memo);
+        Assert.True(cfg.Reservations[0].Done);
+        Assert.Equal(2, e.Reports.Count);
+    }
+
     [Fact]
     public void 전체_복사에_제목_본문_메모_보고문이_모두_들어간다()
     {

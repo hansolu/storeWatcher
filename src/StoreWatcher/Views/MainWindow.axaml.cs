@@ -312,9 +312,10 @@ public partial class MainWindow : Window
     private void OnAddReservationClick(object? s, RoutedEventArgs e)
     {
         var keys = ResTargetPicker.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag!).ToList();
-        if (keys.Count == 0 || new[] { ResMemoBox.Text, ResAosMemoBox.Text, ResIosMemoBox.Text }.All(string.IsNullOrWhiteSpace))
+        if (keys.Count == 0)
         {
-            LastCheckedText.Text = "대상 앱과 메모를 입력하세요.";
+            ResMsg.Foreground = Brushes.OrangeRed;
+            ResMsg.Text = "위에서 대상 앱을 하나 이상 체크해 주세요.";
             return;
         }
 
@@ -339,6 +340,8 @@ public partial class MainWindow : Window
         ResMemoBox.Text = ResAosMemoBox.Text = ResIosMemoBox.Text = ResVersionBox.Text = "";
         foreach (var c in ResTargetPicker.Children.OfType<CheckBox>().Concat(ResTemplatePicker.Children.OfType<CheckBox>())) c.IsChecked = false;
         A.SaveConfig();
+        ResMsg.Foreground = Brushes.SeaGreen;
+        ResMsg.Text = "예약했어요. 아래 '대기 중'에서 볼 수 있어요.";
     }
 
     private void RenderReservations()

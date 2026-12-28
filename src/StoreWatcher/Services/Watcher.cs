@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Collections.Concurrent;
 
 namespace StoreWatcher.Services;
@@ -317,6 +318,19 @@ public static class Watcher
 
     private static string Norm(string? v) => (v ?? "").Trim().TrimStart('v', 'V');
 
+    /// <summary>
+    /// 예약에 적은 버전과 맞는지. "1.2.3", "v1.2.3", "1.2.3(45)" 모두 가능.
+    /// 빌드까지 적었으면 빌드도 비교하되, 스토어가 빌드를 알려주지 않으면 버전만 본다.
+    /// </summary>
+    public static bool MatchesVersion(string? expected, string? version, string? build)
+    {
+        if (string.IsNullOrWhiteSpace(expected)) return true;
+        var m = Regex.Match(expected.Trim(), @"^(.*?)\s*\(\s*([^()]+?)\s*\)$");
+        if (!m.Success) return Norm(expected) == Norm(version);
+        return Norm(m.Groups[1].Value) == Norm(version)
+               && (string.IsNullOrWhiteSpace(build) || m.Groups[2].Value == build.Trim());
+    }
+
     public static void ApplyReservations(AppConfig cfg, List<StoreEvent> events)
     {
         foreach (var e in events)
@@ -327,12 +341,12 @@ public static class Watcher
                 // 새 버전·빌드(내부 테스트·TestFlight·정식)는 언제나, 심사 상태 변경은 '모든 변경' 예약만
                 var newBuild = e.IsPublished || e.Kind == EventKind.TestBuild;
                 if (r.Trigger == ReservationTrigger.Published && !newBuild) continue;
-                if (!string.IsNullOrWhiteSpace(r.ExpectedVersion) && Norm(r.ExpectedVersion) != Norm(e.Version)) continue;
+                if (!MatchesVersion(r.ExpectedVersion, e.Version, e.Build)) continue;
 
                 // 공통 메모 + 스토어별 메모
                 var memo = string.Join("\n", new[] { r.Memo.Trim(), r.PlatformMemo(e.Platform) }
                     .Where(x => !string.IsNullOrWhiteSpace(x)));
-                e.Memo = string.IsNullOrEmpty(e.Memo) ? memo : $"{e.Memo}\n{memo}";
+                if (memo.Length > 0) e.Memo = string.IsNullOrEmpty(e.Memo) ? memo : $"{e.Memo}\n{memo}";
 
                 r.FiredAt = DateTime.Now;
                 r.FiredLog.Add($"{DateTime.Now:MM/dd HH:mm} {e.AppName} {Messages.OsName(e.Platform)}{Messages.TrackSuffix(e.Track)} {Messages.KindName(e)} {e.Version}" +
